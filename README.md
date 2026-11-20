@@ -151,7 +151,8 @@ intropy
 │   ├── list                   List the templates in the library
 │   └── show <template>        Show a template's manifest and parameter schema
 ├── sys                    Manage integration systems
-│   └── create                 Assemble scaffolded integrations into a system host
+│   ├── create                 Assemble scaffolded integrations into a system host
+│   └── publish                Publish the system's topology to Atrium
 ├── manifests              Inspect, render, and create Kubernetes manifests
 │   ├── inspect                Inspect the deployment model derived from a system topology
 │   ├── render                 Render a system's manifests as YAML
@@ -375,6 +376,36 @@ kinds. The assembled kinds:
   against a job template are usage errors.
 
 Validate the result from the host directory with `dotnet run -- check`.
+
+### Publish the topology to Atrium
+
+`sys publish` builds the system host, runs its `graph` verb and posts the
+topology to the customer's Atrium portal, with the commit, the `origin`
+repository as `owner/name`, and the docs Atrium shows beside the system and
+its components: `README.md` and `RUNBOOK.md` from the system's directory (the
+system host's parent, or the repository root when the system has none there),
+and from each component's directory. In a repository with several systems,
+give each its own README and runbook beside its host.
+
+```sh
+export INTROPY_ATRIUM_TOKEN=…            # Atrium's ingest token
+intropy sys publish --atrium-url https://atrium.acme.example
+```
+
+Atrium shows the topology of a system's newest commit, so HEAD must be
+pushed to the remote's default branch and the system's directory must be
+clean. The commit's committer time is sent with it: a CI job that finishes
+late stores its older commit's topology without replacing the newer one, and
+says so. Atrium stores only `main`; publishing from another default branch
+is accepted and ignored. Publishing a commit Atrium already holds changes
+nothing. A component or message name that another system already uses is
+refused with the name that clashes. The record is
+sent without the host's development section, which holds paths on this
+machine.
+
+The URL comes from `--atrium-url`, `INTROPY_ATRIUM_URL`, or `atriumUrl` in the
+active context or the config file. The token is read only from
+`INTROPY_ATRIUM_TOKEN`; there is no config key for it.
 
 ## Kubernetes manifests (`intropy manifests`)
 

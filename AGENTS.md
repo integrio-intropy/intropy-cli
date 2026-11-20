@@ -153,9 +153,10 @@ Manifest creation may push a review branch, never the default branch:
   ref is pinned — that is the publisher's job.
 **Move or publish** — change what runs somewhere or what others can pull:
 
-- **`publish`** pushes an immutable artifact to an OCI registry: a release
-  manifest. What is published cannot be edited in
-  place; a new version is a new publish.
+- **`publish`** pushes an immutable artifact somewhere others read it: a
+  release manifest to an OCI registry, a system's topology to Atrium (one
+  snapshot per commit). What is published cannot be edited in place; a new
+  version or commit is a new publish.
 - **`pin`** writes one component's image digest into one environment's
   overlay.
 - **`promote`** copies the digests one environment runs into the next

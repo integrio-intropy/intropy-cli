@@ -51,6 +51,15 @@ const (
 	// xRegistry service that backs the message noun and --subscribes.
 	EnvRegistryURL = "INTROPY_REGISTRY_URL"
 
+	// EnvAtriumURL overrides atriumUrl: the base URL of the customer's Atrium
+	// portal, which sys publish posts topologies to.
+	EnvAtriumURL = "INTROPY_ATRIUM_URL"
+
+	// EnvAtriumToken is Atrium's ingest token. It has no config key on
+	// purpose: a secret in a file that is copied between machines and pasted
+	// into issues ends up where it should not.
+	EnvAtriumToken = "INTROPY_ATRIUM_TOKEN"
+
 	dirName  = "intropy"
 	fileName = "config.yaml"
 )
@@ -81,6 +90,11 @@ type Config struct {
 	// treat the zero value as "nothing to contact".
 	RegistryURL string `yaml:"registryUrl"`
 
+	// AtriumURL is the base URL of the customer's Atrium portal. Like
+	// RegistryURL it has no default: publishing to a guessed host would send
+	// one customer's topology to another.
+	AtriumURL string `yaml:"atriumUrl"`
+
 	// CurrentContext selects which entry of Contexts is active. It must name
 	// a key of Contexts; a dangling pointer is a load error, because
 	// resolving against the wrong customer is worse than refusing to run.
@@ -100,6 +114,7 @@ type Context struct {
 	ArgocdServer string `yaml:"argocdServer"`
 	TemplateRepo string `yaml:"templateRepo"`
 	RegistryURL  string `yaml:"registryUrl"`
+	AtriumURL    string `yaml:"atriumUrl"`
 }
 
 // Flags carries the command-line values that take precedence over everything
@@ -110,6 +125,7 @@ type Flags struct {
 	ArgocdServer string
 	TemplateRepo string
 	RegistryURL  string
+	AtriumURL    string
 }
 
 // Dir returns the directory holding the configuration file. It honours
@@ -220,6 +236,7 @@ func (c Config) Resolve(flags Flags) Config {
 		ArgocdServer: cmp.Or(flags.ArgocdServer, os.Getenv(EnvArgocdServer), ctx.ArgocdServer, c.ArgocdServer),
 		TemplateRepo: cmp.Or(flags.TemplateRepo, os.Getenv(EnvTemplateRepo), ctx.TemplateRepo, c.TemplateRepo),
 		RegistryURL:  cmp.Or(flags.RegistryURL, os.Getenv(EnvRegistryURL), ctx.RegistryURL, c.RegistryURL),
+		AtriumURL:    cmp.Or(flags.AtriumURL, os.Getenv(EnvAtriumURL), ctx.AtriumURL, c.AtriumURL),
 		// The resolved config answers "what am I pointed at"; the selection
 		// itself is not re-layered, so both travel through unchanged.
 		CurrentContext: c.CurrentContext,
@@ -349,4 +366,17 @@ func ParseTemplateRepo(s string) (owner, repo string, err error) {
 		return "", "", fmt.Errorf("template repository %q is not owner/repo (e.g. acme/intropy-templates)", s)
 	}
 	return parts[0], parts[1], nil
+}
+
+// RequireAtriumURL returns the resolved Atrium base URL, or an error listing
+// every way it can be supplied.
+func (c Config) RequireAtriumURL() (string, error) {
+	if c.AtriumURL != "" {
+		return c.AtriumURL, nil
+	}
+	path, err := Path()
+	if err != nil {
+		path = filepath.Join("~", ".config", dirName, fileName)
+	}
+	return "", fmt.Errorf("no Atrium URL configured; pass --atrium-url, set %s, or add atriumUrl to %s", EnvAtriumURL, path)
 }

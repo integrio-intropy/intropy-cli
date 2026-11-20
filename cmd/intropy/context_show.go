@@ -27,6 +27,7 @@ type contextShowJSON struct {
 	GitopsRepo   contextSetting `json:"gitopsRepo"`
 	TemplateRepo contextSetting `json:"templateRepo"`
 	ArgocdServer contextSetting `json:"argocdServer"`
+	AtriumURL    contextSetting `json:"atriumUrl"`
 }
 
 // resolveShowSettings loads and resolves the configuration the same way
@@ -58,6 +59,7 @@ func resolveShowSettings() (contextShowJSON, error) {
 		GitopsRepo:   sourced(config.EnvGitopsRepo, ctx.GitopsRepo, cfg.GitopsRepo),
 		TemplateRepo: sourced(config.EnvTemplateRepo, ctx.TemplateRepo, cfg.TemplateRepo),
 		ArgocdServer: sourced(config.EnvArgocdServer, ctx.ArgocdServer, cfg.ArgocdServer),
+		AtriumURL:    sourced(config.EnvAtriumURL, ctx.AtriumURL, cfg.AtriumURL),
 	}, nil
 }
 
@@ -87,6 +89,7 @@ var contextShowCmd = &cobra.Command{
 			{"gitopsRepo", settings.GitopsRepo},
 			{"templateRepo", settings.TemplateRepo},
 			{"argocdServer", settings.ArgocdServer},
+			{"atriumUrl", settings.AtriumURL},
 		}
 		empty := true
 		for _, o := range ordered {

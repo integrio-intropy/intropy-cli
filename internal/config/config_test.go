@@ -643,3 +643,35 @@ func TestRequireRegistryURL(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveAtriumURLPrecedence(t *testing.T) {
+	cfg := Config{
+		AtriumURL:      "https://atrium.from-file.example.com",
+		CurrentContext: "acme",
+		Contexts:       map[string]Context{"acme": {AtriumURL: "https://atrium.from-context.example.com"}},
+	}
+	t.Setenv(EnvAtriumURL, "")
+	if got := cfg.Resolve(Flags{}).AtriumURL; got != "https://atrium.from-context.example.com" {
+		t.Errorf("AtriumURL = %q, want the context value", got)
+	}
+	t.Setenv(EnvAtriumURL, "https://atrium.from-env.example.com")
+	if got := cfg.Resolve(Flags{}).AtriumURL; got != "https://atrium.from-env.example.com" {
+		t.Errorf("AtriumURL = %q, want the env value", got)
+	}
+	if got := cfg.Resolve(Flags{AtriumURL: "https://atrium.from-flag.example.com"}).AtriumURL; got != "https://atrium.from-flag.example.com" {
+		t.Errorf("AtriumURL = %q, want the flag value", got)
+	}
+}
+
+func TestRequireAtriumURLNamesEverySource(t *testing.T) {
+	withConfigDir(t)
+	_, err := (Config{}).RequireAtriumURL()
+	if err == nil {
+		t.Fatal("want an error when no Atrium URL is configured")
+	}
+	for _, want := range []string{"--atrium-url", EnvAtriumURL, "atriumUrl"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+}

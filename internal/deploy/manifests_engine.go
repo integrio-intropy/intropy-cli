@@ -482,7 +482,7 @@ func discoverManifestTopology(ctx context.Context, opts manifestRunOptions) (dis
 			hosts = append(hosts, s)
 		}
 	}
-	host, err := selectHost(hosts, opts.System, opts.SourceDir)
+	host, err := SelectHost(hosts, opts.System, opts.SourceDir)
 	if err != nil {
 		return discoveredTopology{}, err
 	}
@@ -502,7 +502,7 @@ func discoverManifestTopology(ctx context.Context, opts manifestRunOptions) (dis
 	return discoveredTopology{Topology: topo, Scaffolds: scaffolds, HostDir: host.Path}, nil
 }
 
-// selectHost picks which system host to read the topology from.
+// SelectHost picks which system host to read the topology from.
 //
 // Selection is by name and costs nothing: a scaffolded host records the system
 // name in its own record, and its parent directory is the system directory. Both
@@ -511,7 +511,7 @@ func discoverManifestTopology(ctx context.Context, opts manifestRunOptions) (dis
 //
 // With no --system and one host, that host. With no --system and several, an
 // error — picking one arbitrarily would scaffold the wrong system.
-func selectHost(hosts []template.ScaffoldEntry, system, sourceDir string) (template.ScaffoldEntry, error) {
+func SelectHost(hosts []template.ScaffoldEntry, system, sourceDir string) (template.ScaffoldEntry, error) {
 	if len(hosts) == 0 {
 		return template.ScaffoldEntry{}, fmt.Errorf("no system host found under %s; run this from a system workspace", sourceDir)
 	}

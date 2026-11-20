@@ -357,6 +357,29 @@ func (g Client) RevParse(ctx context.Context, rev string) (string, error) {
 	return sha, nil
 }
 
+// TopLevel returns the absolute path of the working tree's root.
+func (g Client) TopLevel(ctx context.Context) (string, error) {
+	dir, err := g.run(ctx, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("find the repository root: %w", err)
+	}
+	return dir, nil
+}
+
+// CommitTime returns rev's committer date: when the commit reached its branch,
+// which a rebase or a merge-queue rewrite moves and the author date does not.
+func (g Client) CommitTime(ctx context.Context, rev string) (time.Time, error) {
+	out, err := g.run(ctx, "show", "-s", "--format=%cI", rev)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read commit time of %s: %w", rev, err)
+	}
+	at, err := time.Parse(time.RFC3339, out)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read commit time of %s: parse %q: %w", rev, out, err)
+	}
+	return at, nil
+}
+
 // Clone clones url into dir. dir must not already exist.
 func Clone(ctx context.Context, r command.Runner, url, dir string) error {
 	return clone(ctx, r, url, dir, nil)
