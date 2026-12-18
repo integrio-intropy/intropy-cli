@@ -429,6 +429,9 @@ export interface TopologyMessage {
   /** Its name, which is its CloudEvent type. */
   name: string
   contract?: string
+  /** The registry schema version the message is pinned to (an xRegistry
+   *  version path). Absent on a message internal to the system. */
+  schema?: string
   channel?: { pubsub: string; topic: string }
   publishers?: string[]
   subscribers?: string[]
