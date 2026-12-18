@@ -371,3 +371,19 @@ const routedRecord = `{
     ]}
   ]
 }`
+
+func TestDecodeReadsAMessagesSchemaPin(t *testing.T) {
+	record := `{"apiVersion":"` + APIVersion + `","messagegroups":[{"messages":[` +
+		`{"name":"io.example.orders.created","contract":"Contracts.OrderCreated","schema":"/schemagroups/g/schemas/s/versions/1","channel":{"pubsub":"p","topic":"t"}},` +
+		`{"name":"internal","contract":"Contracts.Internal","channel":{"pubsub":"p","topic":"t"}}]}]}`
+	topo, err := Decode(strings.NewReader(record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := topo.Message("io.example.orders.created"); m.Schema != "/schemagroups/g/schemas/s/versions/1" {
+		t.Errorf("schema = %q", m.Schema)
+	}
+	if m, _ := topo.Message("internal"); m.Schema != "" {
+		t.Errorf("an unpinned message's schema = %q", m.Schema)
+	}
+}

@@ -2,9 +2,12 @@ package system
 
 import (
 	"encoding/json"
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
+	"github.com/integrio-intropy/intropy-cli/internal/topology"
 	"io"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/integrio-intropy/intropy-cli/internal/template"
@@ -341,5 +344,84 @@ func TestMergeWiringRecordsTransactionalPortKinds(t *testing.T) {
 	}
 	if kind, ok := kinds["order-sync-destination"]; ok && kind != nil {
 		t.Errorf("destination kind = %v, want none for a binding port", kind)
+	}
+}
+
+func TestRepinnedMessagesNamesWhatTheRecordLacks(t *testing.T) {
+	const v1, v2 = "/schemagroups/g/schemas/s/versions/1", "/schemagroups/g/schemas/s/versions/2"
+	values := map[string]any{"messages": []any{
+		map[string]any{"name": "same", "schema": v1},
+		map[string]any{"name": "moved", "schema": v1},
+		map[string]any{"name": "unpinned-before"},
+	}}
+	got := repinnedMessages(values, []Message{
+		{Name: "same", Schema: v1},
+		{Name: "moved", Schema: v2},
+		{Name: "unpinned-before", Schema: v1, Publisher: "x"},
+		{Name: "new-subscription", Schema: v1},
+		{Name: "new-publication", Schema: v1, Publisher: "x"},
+		{Name: "never-pinned"},
+	})
+	want := []string{"moved", "unpinned-before", "new-subscription"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("repinned = %v, want %v", got, want)
+	}
+}
+
+func TestMergeWiringDeclaresPinsWithoutMutatingBaseline(t *testing.T) {
+	const v1, v2 = "/schemagroups/g/schemas/s/versions/1", "/schemagroups/g/schemas/s/versions/2"
+	stored := map[string]any{"name": "moved", "type": "moved", "schema": v1, "note": "kept"}
+	plan := &updatePlan{
+		baseline: map[string]any{"messages": []any{stored}},
+		messages: []Message{
+			{Name: "moved", Type: "moved", Schema: v2},
+			{Name: "subscribed", Type: "subscribed", Contract: "Subscribed", Pubsub: "p", Topic: "t", Schema: v1},
+		},
+		repinned: []string{"moved", "subscribed"},
+	}
+	merged := map[string]any{}
+	if err := mergeWiring(plan, merged); err != nil {
+		t.Fatal(err)
+	}
+	messages := merged["messages"].([]any)
+	if len(messages) != 2 {
+		t.Fatalf("messages = %#v", messages)
+	}
+	if got := messages[0].(map[string]any); got["schema"] != v2 || got["note"] != "kept" {
+		t.Errorf("moved = %#v, want the new pin and its other keys kept", got)
+	}
+	if stored["schema"] != v1 {
+		t.Errorf("baseline mutated: %#v", stored)
+	}
+	if got := messages[1].(map[string]any); got["schema"] != v1 || got["topic"] != "t" || got["contract"] != "Subscribed" {
+		t.Errorf("subscribed = %#v", got)
+	}
+}
+
+func TestPinDriftComparesTheHostGraphWithTheLock(t *testing.T) {
+	const v1, v2 = "/schemagroups/g/schemas/s/versions/1", "/schemagroups/g/schemas/s/versions/2"
+	pins := &contracts.Lock{Messages: []contracts.Entry{
+		{Message: "current", SchemaVersion: v1},
+		{Message: "behind", SchemaVersion: v2},
+		{Message: "unrendered", SchemaVersion: v1},
+		{Message: "unused", SchemaVersion: v1},
+	}}
+	got := pinDrift([]topology.Message{
+		{Name: "current", Schema: v1},
+		{Name: "behind", Schema: v1},
+		{Name: "unrendered"},
+		{Name: "stray", Schema: v1},
+		{Name: "internal"},
+	}, pins)
+	want := []string{
+		"host declares behind @ " + v1 + "; the system pins " + v2 + " in contracts.lock.json",
+		"host declares unrendered without its pin; the system pins " + v1 + " in contracts.lock.json",
+		"host declares stray @ " + v1 + ", which contracts.lock.json does not pin",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("drift =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got := pinDrift([]topology.Message{{Name: "internal"}}, nil); got != nil {
+		t.Errorf("a system without pins: %v", got)
 	}
 }

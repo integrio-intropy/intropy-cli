@@ -799,3 +799,80 @@ func TestRealSystemUpdateRefreshesGatewayPath(t *testing.T) {
 		t.Fatalf("second update: %s", stderr.String())
 	}
 }
+
+// A registry message carries the schema version the system pins, and the
+// host declares it with WithSchema in each of the three declaration forms
+// (default channel, own topic, own pubsub and topic). An internal message,
+// with no schema, renders exactly as before.
+func TestRealSystemHostDeclaresRegistryPins(t *testing.T) {
+	const v1 = "/schemagroups/g/schemas/s/versions/1"
+	entry := func(name, contract string, extra map[string]any) map[string]any {
+		e := msgEntry(name, contract, "order-sweep")
+		for k, v := range extra {
+			e[k] = v
+		}
+		return e
+	}
+	outDir, _ := renderRealHost(t, map[string]any{
+		"name":   "order-flow",
+		"topics": []any{},
+		"ports":  []any{},
+		"messages": []any{
+			entry("io.example.orders.created", "OrderCreated", map[string]any{"schema": v1}),
+			entry("io.example.orders.shipped", "OrderShipped", map[string]any{"schema": v1, "topic": "orders"}),
+			entry("io.example.orders.billed", "OrderBilled", map[string]any{"schema": v1, "pubsub": "shared", "topic": "orders"}),
+			entry("internal", "Internal", nil),
+		},
+		"components":      []any{},
+		"sharedContracts": map[string]any{"name": "Contracts", "include": "../Contracts/Contracts.csproj"},
+	})
+	messages, err := os.ReadFile(filepath.Join(outDir, "Messages.cs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"MessageRef<OrderCreated>.Define(\"io.example.orders.created\")\n            .WithSchema(\"" + v1 + "\");",
+		"MessageRef<OrderShipped>.Define(\"io.example.orders.shipped\", topic: \"orders\")\n            .WithSchema(\"" + v1 + "\");",
+		"MessageRef<OrderBilled>.Define(\"io.example.orders.billed\", \"shared\", \"orders\")\n            .WithSchema(\"" + v1 + "\");",
+		`public static readonly MessageRef<Internal> Internal = MessageRef<Internal>.Define("internal");`,
+	} {
+		if !strings.Contains(string(messages), want) {
+			t.Errorf("Messages.cs missing %q:\n%s", want, messages)
+		}
+	}
+	if n := strings.Count(string(messages), "WithSchema"); n != 3 {
+		t.Errorf("WithSchema declared %d times, want 3:\n%s", n, messages)
+	}
+}
+
+// A component that publishes several messages declares each: one Publishes
+// per message, the pipeline's first.
+func TestRealSystemHostDeclaresEveryMessageAComponentPublishes(t *testing.T) {
+	entry := func(name, contract string) map[string]any {
+		e := msgEntry(name, contract, "edi-sweep")
+		e["topic"] = "edi-events"
+		return e
+	}
+	extractor := payloadExtractor("edi-sweep", "edi-sweep-source")
+	extractor["publishes"] = "io.example.orders.received"
+	extractor["alsoPublishes"] = []any{"io.example.orders.confirmed"}
+	outDir, _ := renderRealHost(t, map[string]any{
+		"name":   "order-flow",
+		"topics": []any{},
+		"ports":  []any{map[string]any{"name": "edi-sweep-source"}},
+		"messages": []any{
+			entry("io.example.orders.received", "OrderReceived"),
+			entry("io.example.orders.confirmed", "OrderConfirmed"),
+		},
+		"components":      []any{extractor},
+		"sharedContracts": map[string]any{"name": "Contracts", "include": "../Contracts/Contracts.csproj"},
+	})
+	system, err := os.ReadFile(filepath.Join(outDir, "OrderFlowSystem.cs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "            .Publishes(Messages.IoExampleOrdersReceived)\n            .Publishes(Messages.IoExampleOrdersConfirmed)\n"
+	if !strings.Contains(string(system), want) {
+		t.Errorf("OrderFlowSystem.cs missing %q:\n%s", want, system)
+	}
+}

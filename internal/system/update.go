@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
 	"github.com/integrio-intropy/intropy-cli/internal/template"
 	"github.com/integrio-intropy/intropy-cli/internal/topology"
 )
@@ -55,6 +56,7 @@ type UpdateResult struct {
 	Added     []string               `json:"added"`
 	Refreshed []string               `json:"refreshed,omitempty"` // declared components rewritten from their scaffold
 	Kept      []string               `json:"kept,omitempty"`      // declared components whose scaffold is gone
+	Pinned    []string               `json:"pinned,omitempty"`    // messages whose registry pin the host now declares
 	Files     []template.FileOutcome `json:"files,omitempty"`
 	DryRun    bool                   `json:"dryRun"`
 	Template  string                 `json:"template,omitempty"`
@@ -73,6 +75,9 @@ type updatePlan struct {
 	orphans   []Component        // assemblable scaffolds the record does not declare
 	refreshed []Component        // declared components whose scaffold now says something else
 	kept      []string           // baseline appIds with no scaffold left
+	messages  []Message          // the assembled messages, with the system's pins
+	repinned  []string           // messages whose pin the record does not carry yet
+	pins      *contracts.Lock    // the system's registry pins
 }
 
 func (o *UpdateOptions) applyDefaults() {
@@ -104,8 +109,13 @@ func Update(ctx context.Context, opts UpdateOptions) error {
 	if err != nil {
 		return err
 	}
-	if len(plan.orphans) == 0 && len(plan.refreshed) == 0 {
+	if len(plan.orphans) == 0 && len(plan.refreshed) == 0 && len(plan.repinned) == 0 {
 		fmt.Fprintln(opts.Stderr, ErrNoOrphans.Error())
+		// The record is current, but a hand-edited host can still declare
+		// pins the lock does not hold: only its graph says which.
+		if plan.pins != nil && len(plan.pins.Messages) > 0 {
+			warnTopologyDrift(ctx, opts, plan, nil)
+		}
 		return nil
 	}
 	for _, appID := range plan.kept {
@@ -134,6 +144,9 @@ func Update(ctx context.Context, opts UpdateOptions) error {
 	}
 	if len(refreshed) > 0 {
 		fmt.Fprintf(opts.Stderr, "updating %s: refreshing components %s\n", plan.hostDir, strings.Join(refreshed, ", "))
+	}
+	if len(plan.repinned) > 0 {
+		fmt.Fprintf(opts.Stderr, "updating %s: pinning messages %s\n", plan.hostDir, strings.Join(plan.repinned, ", "))
 	}
 
 	// The fetch resolves once against the merged payload; the baseline and
@@ -200,7 +213,7 @@ func Update(ctx context.Context, opts UpdateOptions) error {
 		if err := template.WriteScaffold(plan.hostDir, updated); err != nil {
 			return err
 		}
-		fmt.Fprintf(opts.Stderr, "updated %s: added %d, refreshed %d component(s)\n", plan.hostDir, len(plan.orphans), len(plan.refreshed))
+		fmt.Fprintf(opts.Stderr, "updated %s: added %d, refreshed %d component(s), pinned %d message(s)\n", plan.hostDir, len(plan.orphans), len(plan.refreshed), len(plan.repinned))
 		warnTopologyDrift(ctx, opts, plan, mergedComponents)
 	}
 
@@ -334,7 +347,50 @@ func planUpdate(opts UpdateOptions) (*updatePlan, error) {
 		orphans:   orphans,
 		refreshed: refreshed,
 		kept:      kept,
+		messages:  model.Messages,
+		repinned:  repinnedMessages(host.Values, model.Messages),
+		pins:      model.Pins,
 	}, nil
+}
+
+// repinnedMessages names the pinned messages the record has not caught up
+// with: a declared message whose pin moved or is new, and a pinned
+// subscription the record does not declare at all. A published message the
+// record lacks is not one: its component is an orphan or refreshed, and
+// brings it in.
+func repinnedMessages(values map[string]any, messages []Message) []string {
+	stored := map[string]string{}
+	declared := map[string]bool{}
+	list, _ := values["messages"].([]any)
+	for _, msg := range list {
+		if m, ok := msg.(map[string]any); ok {
+			name, _ := m[template.KeyName].(string)
+			schema, _ := m[template.KeySchema].(string)
+			declared[name] = true
+			stored[name] = schema
+		}
+	}
+	var out []string
+	for _, m := range messages {
+		switch {
+		case m.Schema == "":
+		case declared[m.Name] && stored[m.Name] != m.Schema:
+			out = append(out, m.Name)
+		case !declared[m.Name] && m.Publisher == "":
+			out = append(out, m.Name)
+		}
+	}
+	return out
+}
+
+// assembledMessage is the assembled message by name.
+func assembledMessage(messages []Message, name string) (Message, bool) {
+	for _, m := range messages {
+		if m.Name == name {
+			return m, true
+		}
+	}
+	return Message{}, false
 }
 
 // endpointChanged compares the gateway's separately stored endpoint declaration;
@@ -384,7 +440,7 @@ func assembleCandidates(entries []template.ScaffoldEntry, warnf func(format stri
 // replaces exactly these, so keys recorded by hand survive it, and a key the
 // scaffold no longer implies (a filter-free loader's old routes) goes.
 var wiringKeys = []string{
-	template.KeyAppID, "kind", template.KeyTopic, template.KeyPublishes, template.KeySubscribes,
+	template.KeyAppID, "kind", template.KeyTopic, template.KeyPublishes, template.KeyAlsoPublishes, template.KeySubscribes,
 	template.KeyRoutes, template.KeyDefault, template.KeyPort, template.KeyFromPort, template.KeyToPort,
 	template.KeyEndpoint,
 }
@@ -497,6 +553,12 @@ func mergeWiring(plan *updatePlan, merged map[string]any) error {
 		}
 		name, _ := m[template.KeyName].(string)
 		seenMessages[name] = true
+		// The pin is the system's: a declared message takes the one it holds now.
+		if a, ok := assembledMessage(plan.messages, name); ok && a.Schema != "" && m[template.KeySchema] != a.Schema {
+			m = maps.Clone(m)
+			m[template.KeySchema] = a.Schema
+			msg = m
+		}
 		messages = append(messages, msg)
 	}
 
@@ -549,12 +611,29 @@ func mergeWiring(plan *updatePlan, merged map[string]any) error {
 				endpoints = append(endpoints, map[string]any{template.KeyName: c.Endpoint, template.KeyPath: c.EndpointPath})
 			}
 		}
-		if c.Message != nil && c.Message.Kind == MessagePublish && !seenMessages[c.Message.Name] {
-			seenMessages[c.Message.Name] = true
-			msg := Message{Name: c.Message.Name, Type: c.Message.Name, Contract: c.Message.Contract, Publisher: c.AppID}
-			if c.Topic != nil {
-				msg.Pubsub, msg.Topic = c.Topic.Pubsub, c.Topic.Name
+		for _, published := range c.Published() {
+			if seenMessages[published.Name] {
+				continue
 			}
+			seenMessages[published.Name] = true
+			msg, ok := assembledMessage(plan.messages, published.Name)
+			if !ok {
+				msg = Message{Name: published.Name, Type: published.Name, Contract: published.Contract, Publisher: c.AppID}
+				if c.Topic != nil {
+					msg.Pubsub, msg.Topic = c.Topic.Pubsub, c.Topic.Name
+				}
+			}
+			messages = append(messages, MessageEntry(msg))
+		}
+	}
+	// A pinned subscription is another system's message: the host declares
+	// it so its loaders can subscribe, with the version the system pins.
+	for _, name := range plan.repinned {
+		if seenMessages[name] {
+			continue
+		}
+		if msg, ok := assembledMessage(plan.messages, name); ok {
+			seenMessages[name] = true
 			messages = append(messages, MessageEntry(msg))
 		}
 	}
@@ -577,15 +656,19 @@ func conflictPaths(outcomes []template.FileOutcome) []string {
 	return conflicts
 }
 
-// warnTopologyDrift runs the post-update advisory check: the host's graph
-// output should now name every component the update declares. Every
-// failure mode — no dotnet, a broken build, a disagreeing graph — is a
-// stderr warning; the update itself already succeeded.
+// warnTopologyDrift runs the advisory check of the host's graph output: it
+// should name every component the update declares, and declare each
+// message with the schema version the system pins. Every failure mode — no
+// dotnet, a broken build, a disagreeing graph — is a stderr warning; the
+// update itself already succeeded.
 func warnTopologyDrift(ctx context.Context, opts UpdateOptions, plan *updatePlan, mergedComponents []any) {
 	t, err := topology.RunGraph(ctx, plan.hostDir)
 	if err != nil {
 		fmt.Fprintf(opts.Stderr, "warning: topology check skipped: %v\n", err)
 		return
+	}
+	for _, d := range pinDrift(t.Messages(), plan.pins) {
+		fmt.Fprintf(opts.Stderr, "warning: topology check: %s\n", d)
 	}
 	graphed := map[string]bool{}
 	for _, c := range t.Components {
@@ -622,6 +705,7 @@ func maybeWriteUpdateResult(opts UpdateOptions, plan *updatePlan, added, refresh
 		Added:     added,
 		Refreshed: refreshed,
 		Kept:      plan.kept,
+		Pinned:    plan.repinned,
 		Files:     outcomes,
 		DryRun:    opts.DryRun,
 		Template:  prep.Template,
@@ -653,4 +737,29 @@ func orDefault(flag, recorded string) string {
 		return flag
 	}
 	return recorded
+}
+
+// pinDrift compares the pins a host's graph declares with the lock, the one
+// place a system's pins are decided (ADR 0017 of the topology library): a
+// pinned message declared without its pin or with another version, and a
+// pin the system does not hold. A pin no declared message uses is not
+// drift; the lock may pin ahead of the components.
+func pinDrift(declared []topology.Message, pins *contracts.Lock) []string {
+	var out []string
+	for _, m := range declared {
+		var pin contracts.Entry
+		pinned := false
+		if pins != nil {
+			pin, pinned = pins.Entry(m.Name)
+		}
+		switch {
+		case !pinned && m.Schema != "":
+			out = append(out, fmt.Sprintf("host declares %s @ %s, which contracts.lock.json does not pin", m.Name, m.Schema))
+		case pinned && m.Schema == "":
+			out = append(out, fmt.Sprintf("host declares %s without its pin; the system pins %s in contracts.lock.json", m.Name, pin.SchemaVersion))
+		case pinned && m.Schema != pin.SchemaVersion:
+			out = append(out, fmt.Sprintf("host declares %s @ %s; the system pins %s in contracts.lock.json", m.Name, m.Schema, pin.SchemaVersion))
+		}
+	}
+	return out
 }

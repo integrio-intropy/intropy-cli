@@ -9,8 +9,12 @@ import (
 // CloudEvent type), its contract, the channel it travels and the components
 // on each end.
 type Message struct {
-	Name        string   `json:"name"`
-	Contract    string   `json:"contract,omitempty"`
+	Name     string `json:"name"`
+	Contract string `json:"contract,omitempty"`
+	// Schema is the registry schema version the system pins for the
+	// message, as a root-relative xid; empty for a message the registry
+	// does not define (ADR 0017 of the topology library).
+	Schema      string   `json:"schema,omitempty"`
 	Channel     Channel  `json:"channel"`
 	Publishers  []string `json:"publishers,omitempty"`
 	Subscribers []string `json:"subscribers,omitempty"`
