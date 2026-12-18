@@ -15,6 +15,7 @@ type messageListFlags struct {
 	output      string
 	group       string
 	registryURL string
+	from        string
 }
 
 var messageListOpts messageListFlags
@@ -23,7 +24,7 @@ var messageListCmd = &cobra.Command{
 	Use:   "list [dir]",
 	Short: "List messages from the registry and this workspace",
 	Long: "List messages: every message the read-only xRegistry serves, merged with the messages this workspace's scaffold records declare through scalar publishes values. " +
-		"Reads " + template.ScaffoldRelPath + " under dir (default: the current directory) and one GET against the registry. " +
+		"Reads " + template.ScaffoldRelPath + " under dir (default: the current directory) and the registry, or the export file --from names. " +
 		"Use --group to narrow to one registry message group; workspace messages have no group and are hidden by the filter. " +
 		"Use --output json for a machine-readable document including envelope metadata and producing channels.",
 	Args: usageArgs(cobra.MaximumNArgs(1)),
@@ -48,11 +49,11 @@ var messageListCmd = &cobra.Command{
 				fmt.Fprintln(stderr, "warning:", w)
 			})...)
 		}
-		client, err := registryClient(messageListOpts.registryURL)
+		reader, err := registryReader(messageListOpts.from, messageListOpts.registryURL)
 		if err != nil {
 			return err
 		}
-		registryEntries, err := registryMessages(cmd.Context(), client, messageListOpts.group)
+		registryEntries, err := registryMessages(cmd.Context(), reader, messageListOpts.group)
 		if err != nil {
 			return err
 		}
@@ -94,5 +95,6 @@ func init() {
 	f.StringVarP(&messageListOpts.output, "output", "o", "plain", flagUsageOutput)
 	f.StringVar(&messageListOpts.group, "group", "", "only registry messages in this message group")
 	f.StringVar(&messageListOpts.registryURL, "registry-url", "", flagUsageRegistryURL)
+	f.StringVar(&messageListOpts.from, "from", "", flagUsageFrom)
 	messageCmd.AddCommand(messageListCmd)
 }

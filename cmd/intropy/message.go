@@ -9,14 +9,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// messageCmd groups the read-only discovery surface for messages: what the
-// read-only xRegistry serves, plus what the workspace's scaffold records
-// declare through scalar publishes values. It never writes anything.
+// messageCmd groups the message surface: discovery over the read-only
+// xRegistry and the workspace's scaffold records, and `message add`, the
+// one command that pins a registry message in a system.
 var messageCmd = &cobra.Command{
 	Use:   "message",
-	Short: "Discover registry and workspace messages",
-	Long: "Discover messages. 'message list' merges the read-only xRegistry with the messages the workspace's scaffold records declare through scalar publishes values; " +
-		"'message show <ref>' prints one message's definition. Reading the registry requires registryUrl to be configured — there is no default",
+	Short: "Discover messages and pin registry messages",
+	Long: "Discover and pin messages. 'message list' merges the read-only xRegistry with the messages the workspace's scaffold records declare through scalar publishes values; " +
+		"'message show <ref>' prints one message's definition; 'message add <message>' pins a registry message in a system. Reading the registry requires registryUrl to be configured — there is no default",
 }
 
 // resolveRegistryURL layers the --registry-url flag over the config, the
@@ -33,16 +33,26 @@ func resolveRegistryURL(flagURL string) (string, error) {
 	return url, nil
 }
 
-// registryClient builds the xRegistry client from the resolved
+// registryReader picks where a message command reads the registry: the
+// export file --from names, else the registry at the resolved
 // --registry-url. An unconfigured registry is a usage error naming every
 // way to set it; there is no guessed default.
-func registryClient(flagURL string) (*xregistry.Client, error) {
+func registryReader(from, flagURL string) (xregistry.Reader, error) {
+	if from != "" {
+		if flagURL != "" {
+			return nil, newUsageErrorf("cannot combine --from with --registry-url (one registry source)")
+		}
+		return xregistry.NewFile(from), nil
+	}
 	url, err := resolveRegistryURL(flagURL)
 	if err != nil {
 		return nil, err
 	}
 	return newXRegistryClient(url)
 }
+
+// flagUsageFrom is the --from flag every message command shares.
+const flagUsageFrom = "registry export file to read instead of a registry (the export.json a registry build writes)"
 
 func newXRegistryClient(url string) (*xregistry.Client, error) {
 	return xregistry.New(url, xregistry.WithUserAgent(userAgent()))
@@ -65,20 +75,40 @@ func workspaceMessages(dir string, warnf func(error)) []MessageEntry {
 			// resolvable; assembly is the surface that reports the record.
 			continue
 		}
-		if seen[message] {
+		also, err := template.ReadAlsoPublishes(e)
+		if err != nil {
 			continue
 		}
-		seen[message] = true
-		out = append(out, MessageEntry{
-			Message:  message,
-			Source:   messageSourceWorkspace,
-			Type:     message,
-			Contract: template.PascalCase(message),
-			Path:     e.Path,
-		})
+		for i, m := range append([]string{message}, also...) {
+			if seen[m] {
+				continue
+			}
+			seen[m] = true
+			// The record's payload type types its publishes message only.
+			contract := template.PascalCase(m)
+			if i == 0 {
+				contract = recordedContract(e.Values, m)
+			}
+			out = append(out, MessageEntry{
+				Message:  m,
+				Source:   messageSourceWorkspace,
+				Type:     m,
+				Contract: contract,
+				Path:     e.Path,
+			})
+		}
 	}
 	sortMessageEntries(out)
 	return out
+}
+
+// recordedContract is the payload type a publishing record names, else the
+// PascalCase of its message, the name the templates derive.
+func recordedContract(values map[string]any, message string) string {
+	if t, ok := values[template.KeyPayloadType].(string); ok && t != "" {
+		return t
+	}
+	return template.PascalCase(message)
 }
 
 // sortMessageEntries orders a merged list: registry messages by ref, then

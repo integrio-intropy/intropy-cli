@@ -67,7 +67,7 @@ func newDepLibrary(t *testing.T, tag string, extra map[string]string) *testLibra
 
 func createComponent(t *testing.T, lib *testLibrary, outDir string, stderr *bytes.Buffer, jsonPath string, force bool) error {
 	t.Helper()
-	return Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:   "component",
 		OutputDir:  outDir,
 		Version:    "v1",
@@ -79,6 +79,7 @@ func createComponent(t *testing.T, lib *testLibrary, outDir string, stderr *byte
 		Stderr:     stderr,
 		Source:     lib.sourceOpts(t.TempDir(), nil),
 	})
+	return err
 }
 
 func TestCreateRendersMissingDependency(t *testing.T) {
@@ -246,7 +247,7 @@ func TestCreateWarnsOnDependencyValueDrift(t *testing.T) {
 	// Second component derives a different value for the shared project's
 	// name parameter but targets the same directory.
 	var stderr bytes.Buffer
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "component",
 		OutputDir: filepath.Join(parent, "second"),
 		Version:   "v1",
@@ -326,7 +327,7 @@ func TestCreateRendersDependencyWhoseWhenIsTrue(t *testing.T) {
 	depLib := newDepLibrary(t, "v1", map[string]string{"component/template.yaml": withParam})
 
 	parent := t.TempDir()
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "component",
 		OutputDir: filepath.Join(parent, "orders"),
 		Version:   "v1",
@@ -425,5 +426,197 @@ spec:
 	}
 	if len(result.Dependencies) != 2 {
 		t.Errorf("expected 2 dependency results, got %+v", result.Dependencies)
+	}
+}
+
+// Render values reach the skeleton but not the scaffold record: the record
+// keeps the component's own values, and the registry pin stays the system's.
+func TestCreateRenderValuesAreRenderedNotRecorded(t *testing.T) {
+	lib := newDepLibrary(t, "v1", map[string]string{
+		"component/skeleton/Payload.txt.tmpl": "{{ with .registryMessage }}generated {{ .contract }}{{ else }}hand-written{{ end }}\n",
+	})
+	outDir := filepath.Join(t.TempDir(), "orders")
+	result, err := Create(context.Background(), CreateOptions{
+		Template:     "component",
+		OutputDir:    outDir,
+		Version:      "v1",
+		SetValues:    map[string]any{"name": "orders"},
+		NoInput:      true,
+		Stdout:       &bytes.Buffer{},
+		Stderr:       &bytes.Buffer{},
+		Source:       lib.sourceOpts(t.TempDir(), nil),
+		RenderValues: map[string]any{ReservedRegistryMessageKey: map[string]any{"contract": "OrderCreated"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(outDir, "Payload.txt")); string(got) != "generated OrderCreated\n" {
+		t.Errorf("rendered %q", got)
+	}
+	if _, ok := result.Values[ReservedRegistryMessageKey]; ok {
+		t.Error("the result carries the render value")
+	}
+	record, err := LoadScaffold(filepath.Join(outDir, filepath.FromSlash(ScaffoldRelPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := record.Values[ReservedRegistryMessageKey]; ok {
+		t.Error("the scaffold record carries the render value")
+	}
+	if len(result.Dependencies) != 1 || result.Dependencies[0].Action != "created" {
+		t.Errorf("dependencies = %+v", result.Dependencies)
+	}
+}
+
+// A contracts folder holding only the system's registry pins is where
+// `message add` leaves them before the project exists: the dependency
+// renders around it and keeps the pins.
+func TestCreateRendersAContractsDependencyAroundPins(t *testing.T) {
+	lib := newDepLibrary(t, "v1", nil)
+	root := t.TempDir()
+	pinned := filepath.Join(root, "Acme.Models")
+	if err := os.MkdirAll(filepath.Join(pinned, "schemas", "m"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(pinned, "contracts.lock.json"), []byte(`{"lockVersion": 1, "messages": []}`), 0o644)
+	os.WriteFile(filepath.Join(pinned, "schemas", "m", "s.schema.json"), []byte("{}"), 0o644)
+
+	if err := createComponent(t, lib, filepath.Join(root, "orders"), &bytes.Buffer{}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(pinned, "lib.txt")); err != nil {
+		t.Errorf("the dependency was not rendered: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(pinned, "schemas", "m", "s.schema.json")); string(got) != "{}" {
+		t.Errorf("the vendored schema changed: %q", got)
+	}
+}
+
+// Any other non-empty folder still refuses the dependency render.
+func TestCreateRefusesADependencyFolderWithOtherFiles(t *testing.T) {
+	lib := newDepLibrary(t, "v1", nil)
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "Acme.Models"), 0o755)
+	os.WriteFile(filepath.Join(root, "Acme.Models", "notes.txt"), []byte("mine"), 0o644)
+	err := createComponent(t, lib, filepath.Join(root, "orders"), &bytes.Buffer{}, "", false)
+	if err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// The templates derive payloadType from the message, and a derived value
+// replaces a set one; a fixed value is applied after both, so the type a
+// registry pin names is the one rendered and recorded.
+func TestCreateFixedValuesWinOverDerivedValues(t *testing.T) {
+	const manifest = `apiVersion: intropy.io/v1
+kind: Template
+metadata:
+  name: derived
+spec:
+  parameters:
+    type: object
+    required: [name]
+    properties:
+      name:
+        type: string
+  values:
+    payloadType: '{{ pascal .name }}'
+`
+	lib := newTestLibrary(t, "v1", map[string]string{
+		"derived/template.yaml":             manifest,
+		"derived/skeleton/Payload.txt.tmpl": "{{ .payloadType }}\n",
+	})
+	for _, tc := range []struct {
+		name  string
+		sets  map[string]any
+		fixed map[string]any
+		want  string
+	}{
+		{"derived", map[string]any{"name": "io.example.orders.created"}, nil, "IoExampleOrdersCreated"},
+		{"a set value is replaced", map[string]any{"name": "io.example.orders.created", "payloadType": "OrderCreated"}, nil, "IoExampleOrdersCreated"},
+		{"a fixed value wins", map[string]any{"name": "io.example.orders.created"}, map[string]any{"payloadType": "OrderCreated"}, "OrderCreated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "orders")
+			result, err := Create(context.Background(), CreateOptions{
+				Template:    "derived",
+				OutputDir:   outDir,
+				Version:     "v1",
+				SetValues:   tc.sets,
+				FixedValues: tc.fixed,
+				NoInput:     true,
+				Stdout:      &bytes.Buffer{},
+				Stderr:      &bytes.Buffer{},
+				Source:      lib.sourceOpts(t.TempDir(), nil),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(filepath.Join(outDir, "Payload.txt")); string(got) != tc.want+"\n" {
+				t.Errorf("rendered %q, want %q", got, tc.want)
+			}
+			if result.Values["payloadType"] != tc.want {
+				t.Errorf("recorded %v, want %q", result.Values["payloadType"], tc.want)
+			}
+		})
+	}
+}
+
+// A derived value may read the reserved render values, so a template can
+// derive what a registry message changes; the record keeps what was derived,
+// never the render value itself.
+func TestCreateDerivedValuesReadRenderValues(t *testing.T) {
+	const manifest = `apiVersion: intropy.io/v1
+kind: Template
+metadata:
+  name: derived
+spec:
+  parameters:
+    type: object
+    required: [name]
+    properties:
+      name:
+        type: string
+  values:
+    bodies: '{{ if hasKey . "registryMessage" }}stub{{ else }}sample{{ end }}'
+`
+	lib := newTestLibrary(t, "v1", map[string]string{
+		"derived/template.yaml":            manifest,
+		"derived/skeleton/Bodies.txt.tmpl": "{{ .bodies }}\n",
+	})
+	for _, tc := range []struct {
+		name   string
+		render map[string]any
+		want   string
+	}{
+		{"an internal message", nil, "sample"},
+		{"a registry message", map[string]any{ReservedRegistryMessageKey: map[string]any{"message": "io.example.orders.created"}}, "stub"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "orders")
+			result, err := Create(context.Background(), CreateOptions{
+				Template:     "derived",
+				OutputDir:    outDir,
+				Version:      "v1",
+				SetValues:    map[string]any{"name": "orders"},
+				RenderValues: tc.render,
+				NoInput:      true,
+				Stdout:       &bytes.Buffer{},
+				Stderr:       &bytes.Buffer{},
+				Source:       lib.sourceOpts(t.TempDir(), nil),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(filepath.Join(outDir, "Bodies.txt")); string(got) != tc.want+"\n" {
+				t.Errorf("rendered %q, want %q", got, tc.want)
+			}
+			if result.Values["bodies"] != tc.want {
+				t.Errorf("recorded %v, want %q", result.Values["bodies"], tc.want)
+			}
+			if _, kept := result.Values[ReservedRegistryMessageKey]; kept {
+				t.Error("the record keeps the render value")
+			}
+		})
 	}
 }

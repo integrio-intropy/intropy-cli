@@ -138,7 +138,7 @@ func Create(ctx context.Context, opts CreateOptions) error {
 		return err
 	}
 
-	if err := template.Create(ctx, template.CreateOptions{
+	if _, err := template.Create(ctx, template.CreateOptions{
 		Template:   hostTemplate,
 		OutputDir:  opts.OutputDir,
 		Version:    opts.Version,

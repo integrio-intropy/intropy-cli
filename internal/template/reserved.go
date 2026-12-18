@@ -28,6 +28,12 @@ const (
 	// ReservedLocalKey carries the local-render decisions — the per-port
 	// fixture bindings — into a render for the local development cluster.
 	ReservedLocalKey = "local"
+
+	// ReservedRegistryMessageKey is present when the component's message is
+	// a registry message the system pins: a map of message, schemaVersion,
+	// format and contract. A template renders a hand-written payload record
+	// only without it; with it, the build generates the type from the pin.
+	ReservedRegistryMessageKey = "registryMessage"
 )
 
 // InjectReserved adds structured, non-parameter data to a resolved value map.

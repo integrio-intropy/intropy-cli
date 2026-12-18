@@ -37,7 +37,7 @@ const (
 	flagUsageRegistryURL       = "xRegistry base URL (default: registryUrl from the active context or config, or INTROPY_REGISTRY_URL)"
 	flagUsageAtriumURL         = "Atrium base URL (default: atriumUrl from the active context or config, or INTROPY_ATRIUM_URL)"
 	flagUsageSubscribe         = "message name this component subscribes to"
-	flagUsagePublishes         = "message name this component publishes"
+	flagUsagePublishes         = "message name this component publishes (repeatable: the first types its pipeline, the others it also publishes on the same topic)"
 	flagUsageBinding           = "local port fixture as <port>=<fixture> (repeatable)"
 	flagUsageGitOpsBinding     = "GitOps port binding kind as <port>=<kind> (repeatable)"
 	flagUsagePlan              = "render and diff the change without writing to git"

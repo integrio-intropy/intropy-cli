@@ -4,14 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
 	"github.com/spf13/cobra"
 )
 
 type messageShowFlags struct {
 	output      string
 	registryURL string
+	from        string
 }
 
 var messageShowOpts messageShowFlags
@@ -20,8 +23,8 @@ var messageShowCmd = &cobra.Command{
 	Use:   "show <ref> [dir]",
 	Short: "Show one message's definition",
 	Long: "Show one message's definition by reference — the bare message id or a /messagegroups/<gid>/messages/<mid> xid. " +
-		"A workspace publish (a scalar publishes value in a scaffold record under dir, default current directory) resolves locally; everything else reads the xRegistry export. " +
-		"The definition covers the envelope metadata, the producing channels, and the schema pin (the immutable default-version URL a CloudEvent dataschema references). " +
+		"A workspace publish (a scalar publishes value in a scaffold record under dir, default current directory) resolves locally; everything else reads the registry, or the export file --from names. " +
+		"The definition covers the envelope metadata, the schema's default version, and the version the system under dir pins, if it does. " +
 		"Use --output json for the same document machine-readable.",
 	Args: usageArgs(cobra.RangeArgs(1, 2)),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -47,6 +50,10 @@ var messageShowCmd = &cobra.Command{
 				for _, w := range wsWarnings {
 					fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 				}
+				// The publisher's system holds the pin, wherever dir is.
+				if err := withPin(filepath.Dir(e.Path), &e); err != nil {
+					return err
+				}
 				return printMessage(cmd, &e, messageShowOpts.output)
 			}
 		}
@@ -54,12 +61,15 @@ var messageShowCmd = &cobra.Command{
 			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 		}
 
-		client, err := registryClient(messageShowOpts.registryURL)
+		reader, err := registryReader(messageShowOpts.from, messageShowOpts.registryURL)
 		if err != nil {
 			return err
 		}
-		e, err := registryMessage(cmd.Context(), client, ref)
+		e, err := registryMessage(cmd.Context(), reader, ref)
 		if err != nil {
+			return err
+		}
+		if err := withPin(dir, e); err != nil {
 			return err
 		}
 		return printMessage(cmd, e, messageShowOpts.output)
@@ -101,6 +111,9 @@ func printMessage(cmd *cobra.Command, e *MessageEntry, output string) error {
 	if e.DataSchemaURL != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "dataschemaurl: %s\n", e.DataSchemaURL)
 	}
+	if e.Pinned != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "pinned:    %s\n", e.Pinned)
+	}
 	for _, kv := range e.EnvelopeMeta {
 		required := ""
 		if kv.Required {
@@ -115,9 +128,28 @@ func printMessage(cmd *cobra.Command, e *MessageEntry, output string) error {
 	return nil
 }
 
+// withPin adds the pin the system under dir holds for the message, and the
+// contract type the pin generates. A system that pins nothing adds nothing.
+func withPin(dir string, e *MessageEntry) error {
+	project := contractsProject(dir)
+	if project == "" {
+		return nil
+	}
+	lock, err := contracts.Load(project)
+	if err != nil {
+		return err
+	}
+	if pin, ok := lock.Entry(e.Message); ok {
+		e.Pinned = pin.SchemaVersion
+		e.Contract = pin.Contract
+	}
+	return nil
+}
+
 func init() {
 	f := messageShowCmd.Flags()
 	f.StringVarP(&messageShowOpts.output, "output", "o", "plain", flagUsageOutput)
 	f.StringVar(&messageShowOpts.registryURL, "registry-url", "", flagUsageRegistryURL)
+	f.StringVar(&messageShowOpts.from, "from", "", flagUsageFrom)
 	messageCmd.AddCommand(messageShowCmd)
 }

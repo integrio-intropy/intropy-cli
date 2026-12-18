@@ -25,7 +25,26 @@ type createFlags struct {
 	force           bool
 	noInput         bool
 	subscribe       string
-	publishes       string
+	// publishes are the messages the component publishes: the first types
+	// its pipeline, the rest it also publishes on the same topic.
+	publishes []string
+}
+
+// publishedMessage is the message the component's pipeline is typed by, the
+// first --publishes; empty without one.
+func (f createFlags) publishedMessage() string {
+	if len(f.publishes) == 0 {
+		return ""
+	}
+	return f.publishes[0]
+}
+
+// alsoPublished are the further --publishes messages.
+func (f createFlags) alsoPublished() []string {
+	if len(f.publishes) < 2 {
+		return nil
+	}
+	return f.publishes[1:]
 }
 
 var intCreateFlags createFlags
@@ -33,8 +52,12 @@ var intCreateFlags createFlags
 var intCreateCmd = &cobra.Command{
 	Use:   "create <template>",
 	Short: "Create a new integration",
-	Long:  "Scaffold a new integration from the official Intropy template library. The positional argument selects which template subdirectory to render (e.g. 'hello-world'). Use --subscribes with message-capable consuming templates, or --publishes with producing templates, to write the scaffold record's scalar message wiring.",
-	Args:  usageArgs(cobra.ExactArgs(1)),
+	Long: "Scaffold a new integration from the official Intropy template library. The positional argument selects which template subdirectory to render (e.g. 'hello-world'). Use --subscribes with message-capable consuming templates, or --publishes with producing templates, to write the scaffold record's scalar message wiring.\n\n" +
+		"The message resolves locally, never against a registry: a registry message the system pins in its contracts project's contracts.lock.json, else a component in the workspace that publishes it. " +
+		"A --subscribes message found in neither fails; pin a registry message first with 'intropy message add <message>'. " +
+		"Subscribing to another system's message also needs the topic its publisher uses: --set channel=<topic>. " +
+		"A --publishes message found in neither declares a new internal message.",
+	Args: usageArgs(cobra.ExactArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		sets, err := template.ParseSets(intCreateFlags.sets)
 		if err != nil {
@@ -60,7 +83,7 @@ var intCreateCmd = &cobra.Command{
 			return err
 		}
 		stderr := cmd.ErrOrStderr()
-		if intCreateFlags.subscribe != "" && intCreateFlags.publishes != "" {
+		if intCreateFlags.subscribe != "" && len(intCreateFlags.publishes) > 0 {
 			return newUsageErrorf("cannot combine --subscribes with --publishes (one component is one direction)")
 		}
 		if skipOutDir {
@@ -77,7 +100,8 @@ var intCreateCmd = &cobra.Command{
 				Owner:            owner,
 				Repo:             repo,
 				SubscribeMessage: intCreateFlags.subscribe,
-				PublishesMessage: intCreateFlags.publishes,
+				PublishesMessage: intCreateFlags.publishedMessage(),
+				AlsoPublishes:    intCreateFlags.alsoPublished(),
 			})
 			if err != nil {
 				return usageIfMessageGateError(err)
@@ -91,7 +115,29 @@ var intCreateCmd = &cobra.Command{
 		seedOrganization(facts)
 		ctx, cancel := commandContext(cmd)
 		defer cancel()
-		if err := template.Create(ctx, template.CreateOptions{
+		message, direction := intCreateFlags.subscribe, template.MessageDirectionSubscribe
+		if len(intCreateFlags.publishes) > 0 {
+			message, direction = intCreateFlags.publishedMessage(), template.MessageDirectionPublish
+		}
+		for _, also := range intCreateFlags.alsoPublished() {
+			// Each is a message the system host declares: say whether the
+			// system pins it, as for the first.
+			if _, err := resolveMessageOrigin(stderr, also, template.MessageDirectionPublish, workspaceRootOf(outputDir), facts); err != nil {
+				return err
+			}
+		}
+		origin, err := resolveMessageOrigin(stderr, message, direction, workspaceRootOf(outputDir), facts)
+		if err != nil {
+			return err
+		}
+		if err := origin.requireChannel(sets); err != nil {
+			return err
+		}
+		fixed, err := origin.fixedValues(sets)
+		if err != nil {
+			return err
+		}
+		if _, err := template.Create(ctx, template.CreateOptions{
 			Template:         args[0],
 			OutputDir:        outputDir,
 			Version:          intCreateFlags.templateVersion,
@@ -108,7 +154,10 @@ var intCreateCmd = &cobra.Command{
 			Repo:             repo,
 			Facts:            facts,
 			SubscribeMessage: intCreateFlags.subscribe,
-			PublishesMessage: intCreateFlags.publishes,
+			PublishesMessage: intCreateFlags.publishedMessage(),
+			AlsoPublishes:    intCreateFlags.alsoPublished(),
+			RenderValues:     origin.renderValues(),
+			FixedValues:      fixed,
 		}); err != nil {
 			return usageIfMessageGateError(err)
 		}
@@ -199,7 +248,7 @@ func init() {
 	// scripts keep working while they move to --subscribes.
 	f.StringVar(&intCreateFlags.subscribe, "subscribe", "", flagUsageSubscribe)
 	_ = f.MarkDeprecated("subscribe", "use --subscribes instead")
-	f.StringVar(&intCreateFlags.publishes, "publishes", "", flagUsagePublishes)
+	f.StringArrayVar(&intCreateFlags.publishes, "publishes", nil, flagUsagePublishes)
 	intCmd.AddCommand(intCreateCmd)
 }
 
@@ -210,7 +259,8 @@ func usageIfMessageGateError(err error) error {
 		errors.Is(err, template.ErrSubscribeMessageConflict) ||
 		errors.Is(err, template.ErrMessageParameterConflict) ||
 		errors.Is(err, template.ErrMessageDirection) ||
-		errors.Is(err, template.ErrMessageFlagsExclusive) {
+		errors.Is(err, template.ErrMessageFlagsExclusive) ||
+		errors.Is(err, template.ErrNoAlsoPublishes) {
 		return newUsageErrorf("%v", err)
 	}
 	return err

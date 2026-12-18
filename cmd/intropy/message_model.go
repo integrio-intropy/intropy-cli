@@ -20,7 +20,8 @@ type MessageEntry struct {
 	DataSchemaURL  string     `json:"dataschemaurl,omitempty"`
 	DataSchemaName string     `json:"dataschemaname,omitempty"`
 	Contract       string     `json:"contract,omitempty"`
-	Path           string     `json:"path,omitempty"` // workspace: the record's project directory
+	Pinned         string     `json:"pinned,omitempty"` // the system's pinned schema version xid
+	Path           string     `json:"path,omitempty"`   // workspace: the record's project directory
 	EnvelopeMeta   []kvHolder `json:"envelopeMetadata,omitempty"`
 }
 

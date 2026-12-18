@@ -83,6 +83,17 @@ type ResolveOptions struct {
 	// Notes receives one line per prefilled value — typically stderr. Nil
 	// silences the notes, not the prefill.
 	Notes io.Writer
+
+	// Fixed are values the workspace fixes, such as the payload type a
+	// registry pin names. They apply after the derived values, so no
+	// template expression changes them, and the record keeps them.
+	Fixed map[string]any
+
+	// Render are the reserved render values (see InjectReserved), such as
+	// registryMessage. The derived values may read them, so a template can
+	// derive what a registry message changes; they are not values, and the
+	// record does not keep them.
+	Render map[string]any
 }
 
 // ResolveWith is the resolution all of Resolve, ResolveLayered, and the
@@ -110,8 +121,11 @@ func ResolveWith(t *Template, opts ResolveOptions) (map[string]any, error) {
 	if err := validateSchema(t.Spec.Parameters, out); err != nil {
 		return nil, fmt.Errorf("parameter validation: %w", err)
 	}
-	if err := renderDerivedValues(t.Spec.Values, out, byName); err != nil {
+	if err := renderDerivedValues(t.Spec.Values, out, byName, opts.Render); err != nil {
 		return nil, err
+	}
+	for k, v := range opts.Fixed {
+		out[k] = v
 	}
 
 	return out, nil
@@ -285,16 +299,29 @@ func wiringFlagName(facts *WorkspaceFacts) string {
 	return "--subscribes"
 }
 
-func renderDerivedValues(derived map[string]string, values map[string]any, byName map[string]FieldSpec) error {
+func renderDerivedValues(derived map[string]string, values map[string]any, byName map[string]FieldSpec, render map[string]any) error {
+	// The expressions see the values and the render values; only the
+	// values receive what they derive.
+	context := values
+	if len(render) > 0 {
+		context = make(map[string]any, len(values)+len(render))
+		for k, v := range values {
+			context[k] = v
+		}
+		for k, v := range render {
+			context[k] = v
+		}
+	}
 	for k, expr := range derived {
 		if _, collides := byName[k]; collides {
 			return fmt.Errorf("spec.values.%s collides with a parameter of the same name", k)
 		}
-		rendered, err := renderExpr(expr, values)
+		rendered, err := renderExpr(expr, context)
 		if err != nil {
 			return fmt.Errorf("spec.values.%s: %w", k, err)
 		}
 		values[k] = rendered
+		context[k] = rendered
 	}
 	return nil
 }

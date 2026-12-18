@@ -23,8 +23,8 @@ const (
 // one group. Resolution failures that block wiring (an ambiguous or
 // unreachable subscription channel) do not block listing: the table shows
 // the channels it can see.
-func registryMessages(ctx context.Context, client *xregistry.Client, group string) ([]MessageEntry, error) {
-	doc, err := client.Export(ctx)
+func registryMessages(ctx context.Context, reader xregistry.Reader, group string) ([]MessageEntry, error) {
+	doc, err := reader.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,7 @@ func registryMessages(ctx context.Context, client *xregistry.Client, group strin
 				e.DataSchema = def.DataSchemaXID
 				e.DataSchemaName = schemaName(def.DataSchemaXID)
 				if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-					e.DataSchemaURL = joinURL(client.BaseURL(), xid)
+					e.DataSchemaURL = reader.URL(xid)
 				}
 			}
 			e.EnvelopeMeta = envelopeMetadata(def)
@@ -71,8 +71,8 @@ func registryMessages(ctx context.Context, client *xregistry.Client, group strin
 
 // registryMessage finds exactly one message by reference — bare message id
 // or /messagegroups/<gid>/messages/<mid> xid — for `message show`.
-func registryMessage(ctx context.Context, client *xregistry.Client, ref string) (*MessageEntry, error) {
-	doc, err := client.Export(ctx)
+func registryMessage(ctx context.Context, reader xregistry.Reader, ref string) (*MessageEntry, error) {
+	doc, err := reader.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func registryMessage(ctx context.Context, client *xregistry.Client, ref string) 
 		e.DataSchema = def.DataSchemaXID
 		e.DataSchemaName = schemaName(def.DataSchemaXID)
 		if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-			e.DataSchemaURL = joinURL(client.BaseURL(), xid)
+			e.DataSchemaURL = reader.URL(xid)
 		}
 	}
 	e.EnvelopeMeta = envelopeMetadata(def)
@@ -182,9 +182,4 @@ func schemaName(xid string) string {
 		return rest
 	}
 	return xid
-}
-
-// joinURL joins the registry base URL with a root-relative xid.
-func joinURL(base, xid string) string {
-	return strings.TrimSuffix(base, "/") + xid
 }

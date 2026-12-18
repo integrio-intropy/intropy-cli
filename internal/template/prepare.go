@@ -29,6 +29,10 @@ type PreparedCreate struct {
 	// Values are the fully resolved render values.
 	Values map[string]any
 
+	// RenderValues are CreateOptions.RenderValues carried through: seen by
+	// the render, never recorded.
+	RenderValues map[string]any
+
 	// SkeletonRoot is the extracted skeleton/ directory Render reads.
 	SkeletonRoot string
 
@@ -81,6 +85,7 @@ func PrepareCreate(ctx context.Context, opts CreateOptions) (*PreparedCreate, er
 		Template:     opts.Template,
 		Manifest:     tmpl,
 		Values:       values,
+		RenderValues: opts.RenderValues,
 		SkeletonRoot: skelRoot,
 		RepoRoot:     filepath.Dir(templateRoot),
 		Owner:        src.Owner,
@@ -102,14 +107,18 @@ func RunCreate(p *PreparedCreate, outputDir string, force bool, stderr io.Writer
 		stderr = io.Discard
 	}
 
-	if err := renderCreateOutput(p.SkeletonRoot, p.Manifest, p.Template, outputDir, force, p.Values); err != nil {
+	rendered, err := withRenderValues(p.Manifest, p.Values, p.RenderValues)
+	if err != nil {
+		return nil, err
+	}
+	if err := renderCreateOutput(p.SkeletonRoot, p.Manifest, p.Template, outputDir, force, rendered); err != nil {
 		return nil, err
 	}
 	fmt.Fprintf(stderr, "created %s from %s/%s@%s (template %s)\n", outputDir, p.Owner, p.Repo, p.Version, p.Template)
 
 	// Dependencies come from the same library checkout, so they are always
 	// version-locked to the component that declared them.
-	depRecords, depResults, err := processDependencies(p.Manifest, p.Values, outputDir, &depContext{
+	depRecords, depResults, err := processDependencies(p.Manifest, rendered, outputDir, &depContext{
 		repoRoot: p.RepoRoot,
 		owner:    p.Owner,
 		repo:     p.Repo,
@@ -138,17 +147,5 @@ func RunCreate(p *PreparedCreate, outputDir string, force bool, stderr io.Writer
 		return nil, err
 	}
 
-	absOut, err := filepath.Abs(outputDir)
-	if err != nil {
-		absOut = outputDir
-	}
-	return &CreateResult{
-		Template:     p.Manifest.Metadata.Name,
-		Owner:        p.Owner,
-		Repo:         p.Repo,
-		Version:      p.Version,
-		OutputDir:    absOut,
-		Values:       p.Values,
-		Dependencies: depResults,
-	}, nil
+	return buildCreateResult(outputDir, p.Manifest, p.Values, p.Owner, p.Repo, p.Version, depResults), nil
 }

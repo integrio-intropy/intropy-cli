@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
 )
 
 // messageRegistryFixture serves an /export shaped like the Intropy
@@ -308,5 +310,74 @@ func TestMessageShowJSONOutput(t *testing.T) {
 	}
 	if len(e.EnvelopeMeta) == 0 {
 		t.Errorf("envelope metadata missing in json: %+v", e)
+	}
+}
+
+func TestMessageShowNamesTheSystemsPin(t *testing.T) {
+	t.Cleanup(func() { messageShowOpts.from = "" })
+	export := filepath.Join(t.TempDir(), "export.json")
+	if err := os.WriteFile(export, []byte(ordersExport), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := workspace(t, true)
+	if _, _, err := contracts.Vendor(filepath.Join(root, "Contracts"), contracts.Pin{
+		Message:       "io.example.orders.created",
+		Schema:        "/schemagroups/io.example.orders/schemas/order.v1",
+		SchemaID:      "order.v1",
+		SchemaVersion: "/schemagroups/io.example.orders/schemas/order.v1/versions/1",
+		Format:        "JsonSchema/draft/2020-12",
+		Contract:      "OrderCreated",
+		Document:      []byte("{}"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	stdout, _ := runMessage(t, "show", "io.example.orders.created", "--from", export, "--output", "plain")
+	for _, want := range []string{"pinned:    /schemagroups/io.example.orders/schemas/order.v1/versions/1", "contract:  OrderCreated"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("show output missing %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+func TestMessageShowReadsThePublishersPinFromTheWorkspaceRoot(t *testing.T) {
+	system := workspace(t, true, "io.example.orders.created")
+	if _, _, err := contracts.Vendor(filepath.Join(system, "Contracts"), contracts.Pin{
+		Message:       "io.example.orders.created",
+		Schema:        "/schemagroups/io.example.orders/schemas/order.v1",
+		SchemaID:      "order.v1",
+		SchemaVersion: "/schemagroups/io.example.orders/schemas/order.v1/versions/1",
+		Format:        "JsonSchema/draft/2020-12",
+		Contract:      "OrderCreated",
+		Document:      []byte("{}"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Dir(system))
+
+	stdout, _ := runMessage(t, "show", "io.example.orders.created", "--output", "plain")
+	for _, want := range []string{"pinned:    /schemagroups/io.example.orders/schemas/order.v1/versions/1", "contract:  OrderCreated"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("show output missing %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+func TestMessageCommandsReadAnExportFile(t *testing.T) {
+	t.Cleanup(func() { messageShowOpts.from, messageListOpts.from = "", "" })
+	path := filepath.Join(t.TempDir(), "export.json")
+	if err := os.WriteFile(path, []byte(ordersExport), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	stdout, _ := runMessage(t, "list", "--from", path, "--output", "plain")
+	if !strings.Contains(stdout.String(), "io.example.orders.created") {
+		t.Errorf("list output:\n%s", stdout.String())
+	}
+	stdout, _ = runMessage(t, "show", "io.example.orders.created", "--from", path, "--output", "plain")
+	if !strings.Contains(stdout.String(), "group:     io.example.orders") || strings.Contains(stdout.String(), "dataschemaurl:") {
+		t.Errorf("show output, want the group and no URL for a file:\n%s", stdout.String())
 	}
 }
