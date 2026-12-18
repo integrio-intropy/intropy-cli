@@ -82,24 +82,30 @@ func SplitChannel(channel string) (pubsub, topic string, err error) {
 // Exported for callers that already hold the export document and resolve
 // display data (URLs, names) without a second round-trip.
 func DefaultSchemaVersionXID(doc *Export, xid string) (string, error) {
+	v, err := DefaultSchemaVersion(doc, xid)
+	if err != nil {
+		return "", err
+	}
+	return v.XID, nil
+}
+
+// DefaultSchemaVersion is DefaultSchemaVersionXID returning the whole
+// version, for callers that also need its document or deprecation.
+func DefaultSchemaVersion(doc *Export, xid string) (*Version, error) {
 	gid, sid, ok := splitSchemaXID(xid)
 	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
+		return nil, &SchemaNotFoundError{XID: xid}
 	}
-	g, ok := doc.SchemaGroups[gid]
+	s, ok := doc.SchemaGroups[gid].Schemas[sid]
 	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
-	}
-	s, ok := g.Schemas[sid]
-	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
+		return nil, &SchemaNotFoundError{XID: xid}
 	}
 	for _, v := range s.Versions {
 		if v.IsDefault {
-			return v.XID, nil
+			return &v, nil
 		}
 	}
-	return "", &SchemaNotFoundError{XID: xid}
+	return nil, &SchemaNotFoundError{XID: xid}
 }
 
 // splitSchemaXID parses /schemagroups/<gid>/schemas/<sid>.

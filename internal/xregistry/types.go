@@ -1,5 +1,10 @@
 package xregistry
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // The served subset of the xRegistry 1.0-rc2x document model, decoded from
 // GET /export. The registry is API-only and read-only (the service refuses
 // filtering, inlining, and pagination), so the whole model arrives in one
@@ -50,6 +55,7 @@ type MessageVersion struct {
 	DataSchemaFormat string                 `json:"dataschemaformat,omitempty"`
 	DataSchemaXID    string                 `json:"dataschemaxid,omitempty"`
 	DataContentType  string                 `json:"datacontenttype,omitempty"`
+	Deprecated       *Deprecation           `json:"deprecated,omitempty"`
 }
 
 // CEAttribute is one envelope metadata attribute. The registry constrains
@@ -90,8 +96,31 @@ type Schema struct {
 
 // Version is one immutable schema version. XID is root-relative; the
 // pinned URL is the base URL joined with it.
+//
+// /export inlines the version's document: a JSON document as Document, any
+// other (an XSD) as DocumentBase64, the bytes its Version URL serves.
 type Version struct {
-	VersionID string `json:"versionid"`
-	XID       string `json:"xid,omitempty"`
-	IsDefault bool   `json:"isdefault"`
+	VersionID      string          `json:"versionid"`
+	XID            string          `json:"xid,omitempty"`
+	IsDefault      bool            `json:"isdefault"`
+	Format         string          `json:"format,omitempty"`
+	ContentType    string          `json:"contenttype,omitempty"`
+	Deprecated     *Deprecation    `json:"deprecated,omitempty"`
+	Document       json.RawMessage `json:"schema,omitempty"`
+	DocumentBase64 string          `json:"schemabase64,omitempty"`
+}
+
+// Deprecation is the registry's deprecated attribute on a message or a
+// schema version. The registry never deletes a published version, so one
+// past its removal date is retired, not gone.
+type Deprecation struct {
+	Effective   *time.Time `json:"effective,omitempty"`
+	Removal     *time.Time `json:"removal,omitempty"`
+	Alternative string     `json:"alternative,omitempty"`
+}
+
+// Retired reports whether the removal date has passed at now. A
+// deprecation without a removal date never retires.
+func (d *Deprecation) Retired(now time.Time) bool {
+	return d != nil && d.Removal != nil && !now.Before(*d.Removal)
 }

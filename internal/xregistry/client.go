@@ -1,7 +1,8 @@
-// Package xregistry is a read-only client for the Intropy xRegistry
-// service: message, endpoint, and schema discovery over GET /export, plus
-// in-memory lookup helpers that find one message or schema in the export
-// document.
+// Package xregistry reads an Intropy xRegistry: a Reader returns the
+// registry's export document, from the running service (Client, over
+// GET /export) or from the file a registry build writes (File), and the
+// in-memory helpers find one message or schema in that document. Callers
+// take a Reader, so they never depend on where the content is read from.
 //
 // It shares a name and nothing else with internal/registry, the OCI
 // registry client — different protocol, different base URL, different
