@@ -1,0 +1,5 @@
+Does the intropy cli have a dependency to the github api when running intropy int create?
+
+---
+
+How could we remove that dependency so that we can rely solely on generic git?

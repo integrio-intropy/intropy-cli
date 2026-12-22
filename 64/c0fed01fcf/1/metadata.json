@@ -1,0 +1,78 @@
+{
+  "cli_version": "0.8.42",
+  "checkpoint_id": "64c0fed01fcf",
+  "session_id": "b72bc6cf-6717-418f-ae15-258a9b6d886b",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-22T16:19:57.826964Z",
+  "branch": "feat/registry-contracts",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "README.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "21802730e4f8",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 46944,
+    "cache_read_tokens": 540962,
+    "output_tokens": 4532,
+    "api_call_count": 10
+  },
+  "session_metrics": {
+    "turn_count": 2
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-22T16:19:57.806811Z",
+    "agent_lines": 0,
+    "agent_removed": 0,
+    "human_added": 843,
+    "human_modified": 16,
+    "human_removed": 0,
+    "total_committed": 843,
+    "total_lines_changed": 953,
+    "agent_percentage": 0,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 236,
+      "user_lines_removed": 199,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/scheduled_tasks.lock": 1,
+        ".claude/settings.local.json": 59,
+        "README.md": 4,
+        "cmd/intropy/sys_publish.go": 12,
+        "internal/atrium/publish.go": 16,
+        "internal/atrium/publish_test.go": 16,
+        "internal/atrium/wafsafe.go": 59,
+        "internal/atrium/wafsafe_test.go": 24,
+        "web/src/components/FlowView.tsx": 45
+      },
+      "user_removed_per_file": {
+        "README.md": 8,
+        "cmd/intropy/sys_publish.go": 6,
+        "internal/atrium/publish.go": 101,
+        "internal/atrium/publish_test.go": 54,
+        "internal/git/client.go": 9,
+        "web/src/components/FlowView.tsx": 21
+      }
+    },
+    {
+      "checkpoint_number": 2,
+      "user_lines_added": 60,
+      "user_lines_removed": 0,
+      "agent_lines_added": 176,
+      "agent_lines_removed": 199,
+      "user_added_per_file": {
+        ".claude/scheduled_tasks.lock": 1,
+        ".claude/settings.local.json": 59
+      }
+    }
+  ]
+}
