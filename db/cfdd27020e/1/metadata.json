@@ -1,0 +1,85 @@
+{
+  "cli_version": "0.8.42",
+  "checkpoint_id": "dbcfdd27020e",
+  "session_id": "c267fb1a-165f-4bd0-bcbb-45cc3b46a5a5",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-22T20:58:36.975435Z",
+  "branch": "feat/registry-contracts",
+  "checkpoints_count": 65,
+  "files_touched": [
+    "cmd/intropy/flagtext.go",
+    "cmd/intropy/message.go",
+    "cmd/intropy/message_list.go",
+    "cmd/intropy/message_model.go",
+    "cmd/intropy/message_show.go",
+    "cmd/intropy/message_source.go",
+    "cmd/intropy/message_test.go",
+    "internal/xregistry/client.go",
+    "internal/xregistry/reader.go",
+    "internal/xregistry/reader_test.go",
+    "internal/xregistry/resolve.go",
+    "internal/xregistry/types.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "bf6e9586fb31",
+  "checkpoint_transcript_start": 12576,
+  "transcript_lines_at_start": 12576,
+  "compact_transcript_start": 1356,
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01KTQNyJRLzSCF54KszZdpWS",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "integrio-pull-request:integrio-pull-request"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "bf6e9586fb31",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 7856,
+        "end": 7857,
+        "entry_ids": [
+          "a8a0e088-6e9d-4223-b16f-e3d6f2cdef7e"
+        ],
+        "tool_use_id": "toolu_01KTQNyJRLzSCF54KszZdpWS"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01KTQNyJRLzSCF54KszZdpWS"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: integrio-pull-request:integrio-pull-request",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 65
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-12-22T20:58:36.037819Z",
+    "agent_lines": 247,
+    "agent_removed": 166,
+    "human_added": 1632,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 1879,
+    "total_lines_changed": 2072,
+    "agent_percentage": 19.93243243243243,
+    "metric_version": 2
+  }
+}
