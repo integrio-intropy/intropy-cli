@@ -3,8 +3,11 @@
   "checkpoint_id": "7db91a53e69c",
   "strategy": "manual-commit",
   "branch": "feat/registry-contracts",
-  "checkpoints_count": 12,
-  "files_touched": null,
+  "checkpoints_count": 77,
+  "files_touched": [
+    "internal/atrium/wafsafe.go",
+    "internal/atrium/wafsafe_test.go"
+  ],
   "sessions": [
     {
       "metadata": "/7d/b91a53e69c/0/metadata.json",
@@ -12,13 +15,20 @@
       "compact_transcript": "/7d/b91a53e69c/0/transcript.jsonl",
       "content_hash": "/7d/b91a53e69c/0/content_hash.txt",
       "prompt": "/7d/b91a53e69c/0/prompt.txt"
+    },
+    {
+      "metadata": "/7d/b91a53e69c/1/metadata.json",
+      "transcript": "/7d/b91a53e69c/1/full.jsonl",
+      "compact_transcript": "/7d/b91a53e69c/1/transcript.jsonl",
+      "content_hash": "/7d/b91a53e69c/1/content_hash.txt",
+      "prompt": "/7d/b91a53e69c/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 166,
-    "cache_creation_tokens": 587366,
-    "cache_read_tokens": 15078393,
-    "output_tokens": 119031,
-    "api_call_count": 71
+    "input_tokens": 2856,
+    "cache_creation_tokens": 3430076,
+    "cache_read_tokens": 279113822,
+    "output_tokens": 988920,
+    "api_call_count": 1313
   }
 }
