@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.8.42",
+  "checkpoint_id": "dbcfdd27020e",
+  "strategy": "manual-commit",
+  "branch": "feat/registry-contracts",
+  "checkpoints_count": 9,
+  "files_touched": [
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "catalog/concepts/messages-and-subscriptions.md",
+    "cmd/intropy/context_show.go",
+    "cmd/intropy/flagtext.go",
+    "cmd/intropy/helptext_test.go",
+    "cmd/intropy/int_create_contract_test.go",
+    "cmd/intropy/message.go",
+    "cmd/intropy/message_add.go",
+    "cmd/intropy/message_author.go",
+    "cmd/intropy/message_author_test.go",
+    "cmd/intropy/message_check.go",
+    "cmd/intropy/message_create.go",
+    "cmd/intropy/message_deprecate.go",
+    "cmd/intropy/message_init.go",
+    "cmd/intropy/message_list.go",
+    "cmd/intropy/message_model.go",
+    "cmd/intropy/message_show.go",
+    "cmd/intropy/message_source.go",
+    "cmd/intropy/message_test.go",
+    "cmd/intropy/message_version.go",
+    "go.mod",
+    "internal/authoring/authoring_test.go",
+    "internal/authoring/client.go",
+    "internal/authoring/content.go",
+    "internal/config/config.go",
+    "internal/config/config_test.go",
+    "internal/xregistry/client.go",
+    "internal/xregistry/reader.go",
+    "internal/xregistry/reader_test.go",
+    "internal/xregistry/resolve.go",
+    "internal/xregistry/resolve_test.go",
+    "internal/xregistry/types.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/db/cfdd27020e/0/metadata.json",
+      "transcript": "/db/cfdd27020e/0/full.jsonl",
+      "compact_transcript": "/db/cfdd27020e/0/transcript.jsonl",
+      "content_hash": "/db/cfdd27020e/0/content_hash.txt",
+      "prompt": "/db/cfdd27020e/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 124,
+    "cache_creation_tokens": 632981,
+    "cache_read_tokens": 11571579,
+    "output_tokens": 112154,
+    "api_call_count": 52
+  }
+}
