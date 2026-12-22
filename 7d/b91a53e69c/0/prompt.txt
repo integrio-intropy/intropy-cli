@@ -1,0 +1,1403 @@
+I am rebuilding the messaging experience of the CLI
+
+
+<pasted_content id="239b">
+Message registry DX: CLI, registry layout and pins
+Dec 22, 2026 · @Robin Hultman
+Summary
+This spec changes three things in the message registry developer experience: registry content is written by the CLI instead of by hand, a pin becomes a side effect of declaring that a Component publishes or subscribes, and the registry is addressed as a git repository instead of a folder beside the code.
+The current pre-release (CLI v2.4.0-6, templates registry-schema-pins-7) has three problems, all visible in the message registry tutorial:
+1.  Hand-written registry content. Chapter 1 has the reader type about 70 lines of xRegistry JSON in which only the schema is real input. Chapter 4 adds a version by editing isdefault and typing an xid by hand.
+2.  An explicit pin step. intropy message add must run before intropy int create --publishes, and it is reused under the same name to upgrade a pin.
+3.  A mono-repo assumption. The registry is located by relative path (--from registry/export.json), and the lock file records no registry identity.
+The noun model
+Each CLI noun owns one thing. message stops writing into Systems and becomes registry-facing only.
+Noun    Owns    Verbs
+message    A contract in the registry    create, version, list, show
+int    A Component that uses contracts    create, update
+sys    A System’s pins and host    create, update, check
+Assumptions
+• Registry content lives in a git repository, one per customer. The Pinakes service is published from it and serves Atrium and Limen. The CLI reads git, never the service.
+• Systems live in their own repositories, on GitLab as often as on GitHub. A mono-repo is the special case where the registry reference is a relative path.
+• JSON Schema is covered first. XSD follows the same commands and layout.
+CLI surface
+The CLI gains message create, message version and int update, pins implicitly on int create, moves pin upgrades to sys update --message, and drops message add. Outputs below are proposed, not captured from a build.
+intropy message create <name> --group <group> --schema <file> [flags]
+intropy message version <name> --schema <file> [flags]
+intropy message list [flags]
+intropy message show <name> [flags]
+
+intropy int create <template> --publishes|--subscribes <message>[@<version>] [flags]
+intropy int update <component> --publishes|--subscribes <message>[@<version>] [flags]
+
+intropy sys update --message <message>[@<version>] [flags]
+intropy sys check [--registry]
+intropy message create
+Creates a message and version 1 of its schema in a registry working tree. The schema file is the only authored input; ids, the schema reference and the default-version marker are derived.
+Flag    Description
+--group <group>    Message group, for example fluxia.product. Required. Created if it does not exist.
+--schema <file>    JSON Schema (later XSD) for the payload. Required. Copied into the registry.
+--description <text>    One-line description shown by message show and in Atrium.
+--require <attrs>    CloudEvents attributes every event must carry, comma-separated, for example subject,time. type is always required.
+--registry <path>    Registry working tree to write to. Defaults to the configured registry when it is a local path.
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+created fluxia.product/product-updated @ version 1
+wrote   registry/fluxia.product/product-updated/message.yaml
+wrote   registry/fluxia.product/product-updated/v1.schema.json
+next:   commit and open a merge request in the registry repository
+Behaviour:
+• It writes files and nothing else. It does not commit, push or open a merge request.
+• It refuses when the message already exists, and names message version as the command to use.
+• It refuses when the CloudEvents type is already used by a message in another group (see Registry rules).
+• It needs a working tree. When the configured registry is a git URL, it fails with a hint to clone the repository and pass --registry <path>.
+intropy message version
+Adds the next schema version to an existing message and makes it the default.
+Flag    Description
+--schema <file>    The new schema. Required.
+--allow-breaking    Record the version even when the compatibility check fails.
+--registry <path>    Registry working tree to write to.
+intropy message version product-updated --schema product-updated.v2.schema.json
+compatible with version 1: added optional property brand
+created fluxia.product/product-updated @ version 2 (default)
+wrote   registry/fluxia.product/product-updated/v2.schema.json
+Behaviour:
+• Earlier versions stay in the registry, because Systems pin them.
+• The new schema is compared with the previous version. A removed property, a changed type or a new required property fails the command unless --allow-breaking is set.
+• When an Atrium URL is configured, a failed check also lists the Systems that pin the previous version. Without Atrium the check still runs; it only omits that list.
+intropy message list and show
+Both read the configured registry. show lists every version and marks the default.
+intropy message show product-updated
+message:   product-updated
+group:     fluxia.product
+type:      product-updated
+envelope:  CloudEvents/1.0 (required: type, subject, time)
+format:    JsonSchema/draft-07
+versions:  1, 2 (default)
+registry:  git@gitlab.example.com:fluxia/pinakes-registry.git @ 4f1c2ab
+Implicit pin on intropy int create
+--publishes and --subscribes pin the message as part of scaffolding. There is no separate pin step.
+1.  If the System already pins the message, that pin is used and the registry is not read. This is today’s behaviour.
+2.  Otherwise the message is resolved from the registry, its default version (or @<version>) is pinned in Contracts/contracts.lock.json, and the schema is stored beside it.
+3.  If the registry has no such message, the command fails and names message create. It never creates a contract.
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+pinned product-updated @ version 1 from fluxia/pinakes-registry @ 4f1c2ab
+stored Contracts/schemas/product-updated/product-updated.schema.json
+created product-extractor (template extractor)
+created dependency Contracts from template shared-contracts
+An @<version> that disagrees with an existing pin fails and names sys update --message. A pin is per System, so one Component cannot move it for the others.
+intropy int update
+Adds a message to an existing Component: a second route on a loader, or a second publication on an extractor. It follows the same three pin rules as int create.
+intropy int update catalog-loader --subscribes product-deleted
+This command is new and needs template support for adding a route to a scaffolded Component. Without it, removing message add leaves no way to give an existing Component another message.
+intropy sys update --message
+Moves a System’s pin and updates the host in one step.
+intropy sys update --message product-updated
+re-pinned product-updated @ version 2 (was 1) from fluxia/pinakes-registry @ 9be03d1
+stored Contracts/schemas/product-updated/product-updated.schema.json
+updated host: pinned 1 message(s)
+next:   rebuild the components that use ProductUpdated
+• Without @<version>, the pin moves to the registry’s default version.
+• --message is repeatable. --message '*' moves every pin to its default version.
+• sys update without --message never moves a pin. It only brings the host in line with the lock file, as today.
+• The lock file and the host change together, so the state where the lock is ahead of the host no longer arises locally.
+intropy sys check
+sys check keeps its current job, comparing the host with the lock file, and stays offline. sys check --registry adds one check for CI: every pin must exist on the registry’s default branch (see Draft pins).
+Configuration
+The registry is set once per workspace instead of on every command.
+Source    Example
+--registry flag    --registry ../pinakes-registry
+INTROPY_REGISTRY    git@gitlab.example.com:fluxia/pinakes-registry.git
+registry in the CLI configuration    Same file and precedence as templateRepo
+The value is a git URL or a local path. A URL takes an optional #<ref> to follow a branch or tag other than the default branch. The flag wins over the environment variable, which wins over the configuration file.
+Removed
+Removed    Replaced by
+intropy message add <message> <system> (first pin)    int create and int update pin implicitly
+intropy message add (re-pin)    sys update --message
+--from <file> and --registry-url <url>    --registry and the registry configuration key
+Walkthrough
+The tutorial’s four chapters reduce to the commands below. The reader writes two schema files and no registry JSON, and never runs a pin command.
+# Once per workspace
+export INTROPY_REGISTRY=./registry
+
+# 1. Define the message
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+intropy message show product-updated
+
+# 2. Publish from product consolidation (pins version 1)
+cd product-consolidation
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+intropy sys create -n ProductConsolidation -o host
+
+# 3. Subscribe in product catalog (pins version 1, in its own lock file)
+cd ../product-catalog
+intropy int create loader -n CatalogLoader --subscribes product-updated -s topic=products
+intropy sys create -n ProductCatalog -o host
+
+# 4. Change the schema, then move one System at a time
+cd ..
+intropy message version product-updated --schema product-updated.v2.schema.json
+cd product-consolidation && intropy sys update --message product-updated
+cd ../product-catalog    && intropy sys update --message product-updated
+Step    Today    Proposed
+Define the message    Hand-write registry/export.json    message create
+Pin in each System    message add per System, before any code exists    Part of int create
+Add version 2    Edit isdefault, paste a version block with a typed xid    message version
+Move a System to version 2    message add, then sys update, with sys check between    sys update --message
+Locate the registry    --from on every command    Set once
+Registry repository layout
+The registry repository holds one folder per message with schemas as real files. The xRegistry export is generated from it and is never edited or committed.
+pinakes-registry/
+  registry.yaml                     # registryid, xRegistry specversion
+  fluxia.product/
+    product-updated/
+      message.yaml                  # description, envelope, versions, default
+      v1.schema.json
+      v2.schema.json
+# fluxia.product/product-updated/message.yaml
+type: product-updated
+description: A consolidated product was created or changed.
+envelope: CloudEvents/1.0
+require: [subject, time]
+format: JsonSchema/draft-07
+versions:
+  - id: "1"
+    schema: v1.schema.json
+  - id: "2"
+    schema: v2.schema.json
+    default: true
+Reasons for leaving the single export.json:
+• Merge conflicts. Two merge requests that each add a message touch the same file today. With a folder per message they touch different files.
+• XSD. An XSD embedded in a JSON string cannot be reviewed or validated by ordinary tools. As a file it can.
+• Review. A schema change shows as a diff of a schema file, with no surrounding registry structure.
+The CLI owns message.yaml and the folder structure. People edit schema files and descriptions, and use message create and message version for everything else.
+The registry repository’s CI generates the xRegistry document from this layout and publishes it to the Pinakes service. That step also validates the tree: every referenced schema file exists, every schema parses, and message types are unique. The publishing mechanism itself is outside this spec (see Open decisions).
+Git resolution and the lock file
+The CLI reads the registry with plain git, so it works the same against GitLab, GitHub, Azure DevOps and on-premises servers. No forge API is used.
+Resolution
+1.  Resolve. git ls-remote <url> <ref> turns the default branch, or the #<ref> from the configuration, into a commit.
+2.  Fetch. A shallow clone of that commit goes into a local cache keyed by URL. Later commands fetch only when the remote commit has changed.
+3.  Read. Messages and schemas are read from the cached tree. message list and message show search it locally.
+4.  Pin. The lock file records the registry URL, the commit, the version’s xid and the schema file’s hash.
+When the registry is a local path, steps 1 and 2 are skipped and the working tree is read as it is, including uncommitted changes. The commit recorded is HEAD if the tree is clean and the path is a git repository; otherwise the pin is marked as a draft.
+Authentication is whatever the user’s git already has: SSH keys or a credential helper locally, and a job token in CI. On GitLab, the System’s project must be on the registry project’s job token allowlist.
+Rules:
+• Builds never read the registry. They use the schema stored beside the lock file, as today.
+• Only int create, int update, sys update --message, sys check --registry and the message commands touch the registry.
+• A pinned message is never re-resolved implicitly. Moving a pin always takes sys update --message.
+Lock file, version 2
+{
+  "lockVersion": 2,
+  "registry": {
+    "id": "fluxia",
+    "url": "git@gitlab.example.com:fluxia/pinakes-registry.git"
+  },
+  "messages": [
+    {
+      "message": "product-updated",
+      "group": "fluxia.product",
+      "schema": "/schemagroups/fluxia.product/schemas/product-updated",
+      "schemaVersion": "/schemagroups/fluxia.product/schemas/product-updated/versions/1",
+      "format": "JsonSchema/draft-07",
+      "contract": "ProductUpdated",
+      "file": "schemas/product-updated/product-updated.schema.json",
+      "sha256": "4dac96055fe5a604f6a109c261aa5e293e77fc479462bb8445dc382e8e1d4024",
+      "commit": "4f1c2ab0",
+      "draft": false
+    }
+  ]
+}
+Field    New    Meaning
+registry.id, registry.url    Yes    The registry the pins came from. One registry per lock file.
+commit    Yes    The registry commit the pin was read at. Each pin has its own, because pins are taken at different times.
+draft    Yes    true when the pin was read from a working tree that was not a clean commit.
+The xRegistry paths in schema and schemaVersion are kept. They are derived from group, message and version, and they are what the topology’s schema field carries to Atrium, so nothing changes downstream.
+A lock file with lockVersion: 1 is read as it is. The first command that writes it upgrades it to version 2 and fills registry from the configuration.
+Draft pins and the CI guard
+A System may pin a contract that is not merged in the registry yet, and CI stops that pin from reaching the main branch. Separate repositories make this case possible; in a mono-repo the same commit holds both sides.
+The flow for a publisher that needs a new message or version:
+1.  Clone the registry repository and create a branch.
+2.  Run message create or message version in that working tree.
+3.  In the System’s repository, point at the working tree: --registry ../pinakes-registry. int create or sys update --message pins from it and marks the pin draft: true.
+4.  Develop and test against the draft.
+5.  Open the registry merge request. When it is merged, run sys update --message against the configured registry. The pin is rewritten with the merged commit and draft: false.
+6.  Open the System’s merge request.
+sys check --registry
+Run in the System’s CI. It fails when any of these holds for a pin:
+Condition    Check
+The pin is a draft    draft is true
+The pinned commit is not on the registry’s default branch    git merge-base --is-ancestor <commit> <default branch>
+The schema differs from the registry’s    The stored file’s sha256 differs from the registry’s file at that version
+The second check also catches a pin taken from a branch that was later rebased or deleted. The third catches a schema file edited by hand in the System’s repository.
+The command exits with code 1 and prints one line per failing pin, in the style of today’s sys check. Without --registry it stays offline and compares only the host with the lock file.
+Registry rules
+Three rules are enforced by the CLI when content is written and again by the registry repository’s CI, so a hand edit cannot bypass them.
+Message types are unique across the registry
+A CloudEvents type may be used by one message only, across all groups. Atrium joins the registry and the topology on the type alone (decision 0024), so two groups that each define customer-updated would show as one message.
+message create refuses a type that is already taken and names the message that holds it. Whether the type is the bare message name, as in the tutorial, or is derived from group and name is an open decision.
+A new version is checked against the previous one
+message version classifies the change before it writes anything.
+Change    Result
+Added optional property    Compatible
+Added required property    Breaking: existing publishers do not send it
+Removed property    Breaking: subscribers may read it
+Changed type or format of a property    Breaking
+Changed description or title only    Compatible
+A breaking change needs --allow-breaking. The check covers JSON Schema first. For XSD the first release reports every change as unchecked and requires the flag.
+This closes a gap the tutorial states in chapter 4: today neither message add nor sys check tests whether a new version breaks a subscriber.
+Using a contract never creates one
+int create, int update and sys update read the registry and never write to it. A contract is shared between teams, so creating or versioning one is always a separate, reviewed change in the registry repository.
+Atrium follow-ups
+Atrium already shows who publishes and subscribes to each message and at which pinned version, so it needs two small additions and no new store or ingest path.
+What exists today:
+• Each System’s CI posts its topology on merge to main (decision 0003). A topology message carries the pinned version as an xRegistry path in its schema field.
+• Atrium reads Pinakes in the background and joins its messages with the topology’s on the CloudEvents type (decision 0024).
+• Each publisher and subscriber shows its System’s pinned version, with a version-skew warning when a subscriber pins a version no publisher emits and a channels warning when a subscriber listens on another topic than the publisher’s (decision 0025).
+Follow-up    Why    Size
+Read every version of a message, not only the default    Show the schema a version 1 subscriber is built against    Registry client
+Flag a pin to a version Pinakes does not hold    Portal-side mirror of sys check --registry    Registry client and one new warning kind
+Mark decisions 0024 and 0025 as Accepted    Both are implemented and this spec relies on them    Documentation
+The unknown-version warning is only as fresh as the publishing step from the registry repository to Pinakes. A correctly merged pin can show as unknown until that step has run. The CI guard reads git directly and does not have this delay.
+The CLI’s impact list on message version uses the existing GET /api/messages/{name}, which returns each end with its pinned version. The list is a lower bound: Atrium knows only the Systems that post their topology to it.
+Not covered here: a per-environment view of pins. Atrium shows each System’s main branch, and the deployed view is an open question in Atrium’s own design document.
+Migration and documentation
+Nothing in this area has been released, so the change is a matter of ordering work in the pre-release, not of supporting old installs. The CLI surface comes first, because it can be tried against a local registry folder before any git resolution exists.
+Step    Delivers    Depends on
+1. registry configuration and --registry with a local path    No more --from on every command    None
+2. message create and message version writing the folder layout; export generator    No hand-written registry content    1
+3. Implicit pin on int create; sys update --message; message add prints its replacement and exits    The tutorial flow in the Walkthrough    1
+4. Git resolution, lock file version 2, sys check --registry    Separate repositories    3
+5. int update with template support    A second message on an existing Component    3
+6. Atrium follow-ups    Unknown-version warning, all versions shown    4
+Steps 1 to 3 are enough to rewrite the tutorial. Step 4 is what makes the design work outside a mono-repo.
+Templates
+• The CI workflow that intropy-templates generates gains a sys check --registry step beside the topology post.
+• Component templates need a way to add a route or publication to an existing Component, for int update.
+Documentation
+• Tutorial. Chapter 1 becomes message create and message show. The pin appears as an output line of int create in chapters 2 and 3, and the lock file is inspected there. Chapter 4 becomes message version and sys update --message. The registry is set once at the start, with a note that the folder stands in for a registry repository.
+• A how-to for separate repositories. The draft-pin flow (registry branch, draft pin, registry merge request, re-pin, CI guard) cannot be shown in a local tutorial and gets its own page.
+• CLI reference. A new message page; int gains update and the pin rules; sys gains update and check, which the reference does not cover today.
+The tutorial is rewritten only when steps 1 to 3 exist in a build, and is then run end to end before it is published, as the current version was.
+Open decisions
+Six questions are not settled by this spec. The first two affect the CLI surface and should be decided before step 2.
+Decision    Options    This spec assumes
+One registry per customer, or one shared registry    Per customer: one registry repository and one Pinakes instance each. Shared: one registry, with Atrium narrowing by ATRIUM_REGISTRY_GROUPS as decision 0012 describes.    Per customer. The lock file then names one registry, and Atrium’s group filter is no longer needed.
+How a message’s CloudEvents type is formed    The bare message name (product-updated), unique across the registry. Or derived from group and name (fluxia.product.product-updated), unique by construction.    Bare name with a uniqueness check. Derived types are safer but change what publishers emit and what Atrium shows.
+How registry content gets from git to Pinakes    A CI job in the registry repository that generates the xRegistry document and pushes it. Or Pinakes pulling the repository itself.    Not decided. The CLI does not depend on it.
+How a subscriber finds the publisher’s topic    Keep passing it by hand. Or have int create --subscribes look it up in Atrium when configured. Or record a default topic on the message.    By hand, with the two values channel and topic in chapter 3 reduced to one. Atrium’s channels warning catches a mismatch after the fact.
+message create without --schema    Require the flag. Or scaffold a starter schema file and create the message from it.    Require the flag.
+APIs in the registry    The same create and version flow under an api noun for OpenAPI documents.    Out of scope. The folder layout leaves room for it.
+</pasted_content id="239b">
+
+---
+
+Would it make it easier to remove the concept of interal message?
+
+---
+
+Does the updated spec solve anything of the gaps?
+
+
+
+<pasted_content id="239b">
+Message registry DX: CLI, registry layout and pins
+Dec 22, 2026 · @Robin Hultman
+Summary
+This spec changes three things in the message registry developer experience: registry content is written by the CLI instead of by hand, a pin becomes a side effect of declaring that a Component publishes or subscribes, and the registry is addressed as a git repository instead of a folder beside the code.
+The current pre-release (CLI v2.4.0-6, templates registry-schema-pins-7) has three problems, all visible in the message registry tutorial:
+1.  Hand-written registry content. Chapter 1 has the reader type about 70 lines of xRegistry JSON in which only the schema is real input. Chapter 4 adds a version by editing isdefault and typing an xid by hand.
+2.  An explicit pin step. intropy message add must run before intropy int create --publishes, and it is reused under the same name to upgrade a pin.
+3.  A mono-repo assumption. The registry is located by relative path (--from registry/export.json), and the lock file records no registry identity.
+The noun model
+Each CLI noun owns one thing. message stops writing into Systems and becomes registry-facing only.
+Noun    Owns    Verbs
+message    A contract in the registry    create, version, list, show
+int    A Component that uses contracts    create, update
+sys    A System’s pins and host    create, update, check
+Assumptions
+• Registry content lives in a git repository, one per customer. The Pinakes service is published from it and serves Atrium and Limen. The CLI reads git, never the service.
+• Systems live in their own repositories, on GitLab as often as on GitHub. A mono-repo is the special case where the registry reference is a relative path.
+• JSON Schema is covered first. XSD follows the same commands and layout.
+Private and shared messages
+The registry is for messages that cross a System boundary. A message whose publisher and subscribers are all in one System stays private to that System and never touches the registry.
+    Private message    Shared message
+Who uses it    Publisher and all subscribers in one System    Two or more Systems
+Where the contract lives    The System’s Contracts project, as hand-written C#    The registry, as a schema
+How it is declared    --publishes <name> --local    --publishes <name>
+Who reviews a change    The System’s own merge request    A registry merge request
+What catches a breaking change    The compiler: both ends build against the same project    The compatibility check and pins
+Name must be unique    Within the System, and not taken by a registry message    Across the registry
+The registry’s review, naming and compatibility rules exist to coordinate teams that do not share a build. Inside one System there is nothing to coordinate, so none of them apply.
+The boundary rule
+A message that crosses a System boundary must be in the registry. The CLI cannot check this, because it sees one repository. Atrium can, because it holds every System’s topology (see Atrium follow-ups).
+Promoting a private message
+When a second System needs a private message, it becomes a shared one:
+1.  Write a schema for the existing contract and run message create in the registry working tree.
+2.  In the publishing System, run intropy sys update --message <name>. The message changes from local to pinned, and the hand-written contract type is replaced by the generated one.
+3.  Fix what the compiler reports. The generated type’s constructor and property types can differ from the hand-written record.
+4.  The subscribing System scaffolds with --subscribes <name> as for any shared message.
+Step 1 is manual in the first release. Generating a starter schema from the C# type is a possible later addition.
+CLI surface
+The CLI gains message create, message version and int update, pins implicitly on int create, moves pin upgrades to sys update --message, and drops message add. Outputs below are proposed, not captured from a build.
+intropy message create <name> --group <group> --schema <file> [flags]
+intropy message version <name> --schema <file> [flags]
+intropy message list [flags]
+intropy message show <name> [flags]
+
+intropy int create <template> --publishes|--subscribes <message>[@<version>] [--local] [flags]
+intropy int update <component> --publishes|--subscribes <message>[@<version>] [--local] [flags]
+
+intropy sys update --message <message>[@<version>] [flags]
+intropy sys check [--registry]
+intropy message create
+Creates a message and version 1 of its schema in a registry working tree. The schema file is the only authored input; ids, the schema reference and the default-version marker are derived.
+Flag    Description
+--group <group>    Message group, for example fluxia.product. Required. Created if it does not exist.
+--schema <file>    JSON Schema (later XSD) for the payload. Required. Copied into the registry.
+--description <text>    One-line description shown by message show and in Atrium.
+--require <attrs>    CloudEvents attributes every event must carry, comma-separated, for example subject,time. type is always required.
+--registry <path>    Registry working tree to write to. Defaults to the configured registry when it is a local path.
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+created fluxia.product/product-updated @ version 1
+wrote   registry/fluxia.product/product-updated/message.yaml
+wrote   registry/fluxia.product/product-updated/v1.schema.json
+next:   commit and open a merge request in the registry repository
+Behaviour:
+• It writes files and nothing else. It does not commit, push or open a merge request.
+• It refuses when the message already exists, and names message version as the command to use.
+• It refuses when the CloudEvents type is already used by a message in another group (see Registry rules).
+• It needs a working tree. When the configured registry is a git URL, it fails with a hint to clone the repository and pass --registry <path>.
+intropy message version
+Adds the next schema version to an existing message and makes it the default.
+Flag    Description
+--schema <file>    The new schema. Required.
+--allow-breaking    Record the version even when the compatibility check fails.
+--registry <path>    Registry working tree to write to.
+intropy message version product-updated --schema product-updated.v2.schema.json
+compatible with version 1: added optional property brand
+created fluxia.product/product-updated @ version 2 (default)
+wrote   registry/fluxia.product/product-updated/v2.schema.json
+Behaviour:
+• Earlier versions stay in the registry, because Systems pin them.
+• The new schema is compared with the previous version. A removed property, a changed type or a new required property fails the command unless --allow-breaking is set.
+• When an Atrium URL is configured, a failed check also lists the Systems that pin the previous version. Without Atrium the check still runs; it only omits that list.
+intropy message list and show
+Both read the configured registry. show lists every version and marks the default.
+intropy message show product-updated
+message:   product-updated
+group:     fluxia.product
+type:      product-updated
+envelope:  CloudEvents/1.0 (required: type, subject, time)
+format:    JsonSchema/draft-07
+versions:  1, 2 (default)
+registry:  git@gitlab.example.com:fluxia/pinakes-registry.git @ 4f1c2ab
+Implicit pin on intropy int create
+--publishes and --subscribes pin the message as part of scaffolding. There is no separate pin step.
+1.  If the System already pins the message, that pin is used and the registry is not read. This is today’s behaviour.
+2.  Otherwise the message is resolved from the registry, its default version (or @<version>) is pinned in Contracts/contracts.lock.json, and the schema is stored beside it.
+3.  If the registry has no such message, the command fails and names the two ways forward: message create for a shared message, or --local for a private one. It never creates a registry contract, and it never falls back to a private message on its own.
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+pinned product-updated @ version 1 from fluxia/pinakes-registry @ 4f1c2ab
+stored Contracts/schemas/product-updated/product-updated.schema.json
+created product-extractor (template extractor)
+created dependency Contracts from template shared-contracts
+An @<version> that disagrees with an existing pin fails and names sys update --message. A pin is per System, so one Component cannot move it for the others.
+Private messages with --local
+--local declares a message that is private to the System. Nothing is pinned and the registry is not read.
+intropy int create extractor -n OrderValidator --publishes order-validated --local -s topic=orders
+intropy int create loader -n OrderWriter --subscribes order-validated --local -s topic=orders
+local   order-validated (contract OrderValidated in Contracts)
+created order-validator (template extractor)
+created dependency Contracts from template shared-contracts
+• The contract is a C# type in the Contracts project, written by hand, as the templates produced before registry pins.
+• The flag is explicit on purpose. Without it, a mistyped name of a shared message would silently create a private one.
+• --local with a name the configured registry already holds is refused, so a private message cannot shadow a shared one. The check is skipped when the registry cannot be reached.
+• The topology carries a private message without a schema path. That absence is how Atrium tells private from shared.
+• --local and @<version> cannot be combined.
+intropy int update
+Adds a message to an existing Component: a second route on a loader, or a second publication on an extractor. It follows the same three pin rules as int create.
+intropy int update catalog-loader --subscribes product-deleted
+This command is new and needs template support for adding a route to a scaffolded Component. Without it, removing message add leaves no way to give an existing Component another message.
+intropy sys update --message
+Moves a System’s pin and updates the host in one step.
+intropy sys update --message product-updated
+re-pinned product-updated @ version 2 (was 1) from fluxia/pinakes-registry @ 9be03d1
+stored Contracts/schemas/product-updated/product-updated.schema.json
+updated host: pinned 1 message(s)
+next:   rebuild the components that use ProductUpdated
+• Without @<version>, the pin moves to the registry’s default version.
+• --message is repeatable. --message '*' moves every pin to its default version.
+• sys update without --message never moves a pin. It only brings the host in line with the lock file, as today.
+• The lock file and the host change together, so the state where the lock is ahead of the host no longer arises locally.
+intropy sys check
+sys check keeps its current job, comparing the host with the lock file, and stays offline. sys check --registry adds one check for CI: every pin must exist on the registry’s default branch (see Draft pins).
+Configuration
+The registry is set once per workspace instead of on every command.
+Source    Example
+--registry flag    --registry ../pinakes-registry
+INTROPY_REGISTRY    git@gitlab.example.com:fluxia/pinakes-registry.git
+registry in the CLI configuration    Same file and precedence as templateRepo
+The value is a git URL or a local path. A URL takes an optional #<ref> to follow a branch or tag other than the default branch. The flag wins over the environment variable, which wins over the configuration file.
+Removed
+Removed    Replaced by
+intropy message add <message> <system> (first pin)    int create and int update pin implicitly
+intropy message add (re-pin)    sys update --message
+--from <file> and --registry-url <url>    --registry and the registry configuration key
+Walkthrough
+The tutorial’s four chapters reduce to the commands below. The reader writes two schema files and no registry JSON, and never runs a pin command.
+# Once per workspace
+export INTROPY_REGISTRY=./registry
+
+# 1. Define the message
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+intropy message show product-updated
+
+# 2. Publish from product consolidation (pins version 1)
+cd product-consolidation
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+intropy sys create -n ProductConsolidation -o host
+
+# 3. Subscribe in product catalog (pins version 1, in its own lock file)
+cd ../product-catalog
+intropy int create loader -n CatalogLoader --subscribes product-updated -s topic=products
+intropy sys create -n ProductCatalog -o host
+
+# 4. Change the schema, then move one System at a time
+cd ..
+intropy message version product-updated --schema product-updated.v2.schema.json
+cd product-consolidation && intropy sys update --message product-updated
+cd ../product-catalog    && intropy sys update --message product-updated
+Step    Today    Proposed
+Define the message    Hand-write registry/export.json    message create
+Pin in each System    message add per System, before any code exists    Part of int create
+Add version 2    Edit isdefault, paste a version block with a typed xid    message version
+Move a System to version 2    message add, then sys update, with sys check between    sys update --message
+Locate the registry    --from on every command    Set once
+Registry repository layout
+The registry repository holds one folder per message with schemas as real files. The xRegistry export is generated from it and is never edited or committed.
+pinakes-registry/
+  registry.yaml                     # registryid, xRegistry specversion
+  fluxia.product/
+    product-updated/
+      message.yaml                  # description, envelope, versions, default
+      v1.schema.json
+      v2.schema.json
+# fluxia.product/product-updated/message.yaml
+type: product-updated
+description: A consolidated product was created or changed.
+envelope: CloudEvents/1.0
+require: [subject, time]
+format: JsonSchema/draft-07
+versions:
+  - id: "1"
+    schema: v1.schema.json
+  - id: "2"
+    schema: v2.schema.json
+    default: true
+Reasons for leaving the single export.json:
+• Merge conflicts. Two merge requests that each add a message touch the same file today. With a folder per message they touch different files.
+• XSD. An XSD embedded in a JSON string cannot be reviewed or validated by ordinary tools. As a file it can.
+• Review. A schema change shows as a diff of a schema file, with no surrounding registry structure.
+The CLI owns message.yaml and the folder structure. People edit schema files and descriptions, and use message create and message version for everything else.
+The registry repository’s CI generates the xRegistry document from this layout and publishes it to the Pinakes service. That step also validates the tree: every referenced schema file exists, every schema parses, and message types are unique. The publishing mechanism itself is outside this spec (see Open decisions).
+Git resolution and the lock file
+The CLI reads the registry with plain git, so it works the same against GitLab, GitHub, Azure DevOps and on-premises servers. No forge API is used.
+Resolution
+1.  Resolve. git ls-remote <url> <ref> turns the default branch, or the #<ref> from the configuration, into a commit.
+2.  Fetch. A shallow clone of that commit goes into a local cache keyed by URL. Later commands fetch only when the remote commit has changed.
+3.  Read. Messages and schemas are read from the cached tree. message list and message show search it locally.
+4.  Pin. The lock file records the registry URL, the commit, the version’s xid and the schema file’s hash.
+When the registry is a local path, steps 1 and 2 are skipped and the working tree is read as it is, including uncommitted changes. The commit recorded is HEAD if the tree is clean and the path is a git repository; otherwise the pin is marked as a draft.
+Authentication is whatever the user’s git already has: SSH keys or a credential helper locally, and a job token in CI. On GitLab, the System’s project must be on the registry project’s job token allowlist.
+Rules:
+• Builds never read the registry. They use the schema stored beside the lock file, as today.
+• Only int create, int update, sys update --message, sys check --registry and the message commands touch the registry.
+• A pinned message is never re-resolved implicitly. Moving a pin always takes sys update --message.
+Lock file, version 2
+{
+  "lockVersion": 2,
+  "registry": {
+    "id": "fluxia",
+    "url": "git@gitlab.example.com:fluxia/pinakes-registry.git"
+  },
+  "messages": [
+    {
+      "message": "product-updated",
+      "group": "fluxia.product",
+      "schema": "/schemagroups/fluxia.product/schemas/product-updated",
+      "schemaVersion": "/schemagroups/fluxia.product/schemas/product-updated/versions/1",
+      "format": "JsonSchema/draft-07",
+      "contract": "ProductUpdated",
+      "file": "schemas/product-updated/product-updated.schema.json",
+      "sha256": "4dac96055fe5a604f6a109c261aa5e293e77fc479462bb8445dc382e8e1d4024",
+      "commit": "4f1c2ab0",
+      "draft": false
+    }
+  ]
+}
+Field    New    Meaning
+registry.id, registry.url    Yes    The registry the pins came from. One registry per lock file.
+commit    Yes    The registry commit the pin was read at. Each pin has its own, because pins are taken at different times.
+draft    Yes    true when the pin was read from a working tree that was not a clean commit.
+The xRegistry paths in schema and schemaVersion are kept. They are derived from group, message and version, and they are what the topology’s schema field carries to Atrium, so nothing changes downstream.
+A lock file with lockVersion: 1 is read as it is. The first command that writes it upgrades it to version 2 and fills registry from the configuration.
+Draft pins and the CI guard
+A System may pin a contract that is not merged in the registry yet, and CI stops that pin from reaching the main branch. Separate repositories make this case possible; in a mono-repo the same commit holds both sides.
+The flow for a publisher that needs a new message or version:
+1.  Clone the registry repository and create a branch.
+2.  Run message create or message version in that working tree.
+3.  In the System’s repository, point at the working tree: --registry ../pinakes-registry. int create or sys update --message pins from it and marks the pin draft: true.
+4.  Develop and test against the draft.
+5.  Open the registry merge request. When it is merged, run sys update --message against the configured registry. The pin is rewritten with the merged commit and draft: false.
+6.  Open the System’s merge request.
+sys check --registry
+Run in the System’s CI. It fails when any of these holds for a pin:
+Condition    Check
+The pin is a draft    draft is true
+The pinned commit is not on the registry’s default branch    git merge-base --is-ancestor <commit> <default branch>
+The schema differs from the registry’s    The stored file’s sha256 differs from the registry’s file at that version
+The second check also catches a pin taken from a branch that was later rebased or deleted. The third catches a schema file edited by hand in the System’s repository.
+The command exits with code 1 and prints one line per failing pin, in the style of today’s sys check. Without --registry it stays offline and compares only the host with the lock file.
+Registry rules
+Three rules are enforced by the CLI when content is written and again by the registry repository’s CI, so a hand edit cannot bypass them.
+Message types are unique across the registry
+A CloudEvents type may be used by one message only, across all groups. Atrium joins the registry and the topology on the type alone (decision 0024), so two groups that each define customer-updated would show as one message.
+message create refuses a type that is already taken and names the message that holds it. Whether the type is the bare message name, as in the tutorial, or is derived from group and name is an open decision.
+A new version is checked against the previous one
+message version classifies the change before it writes anything.
+Change    Result
+Added optional property    Compatible
+Added required property    Breaking: existing publishers do not send it
+Removed property    Breaking: subscribers may read it
+Changed type or format of a property    Breaking
+Changed description or title only    Compatible
+A breaking change needs --allow-breaking. The check covers JSON Schema first. For XSD the first release reports every change as unchecked and requires the flag.
+This closes a gap the tutorial states in chapter 4: today neither message add nor sys check tests whether a new version breaks a subscriber.
+Using a contract never creates one
+int create, int update and sys update read the registry and never write to it. A contract is shared between teams, so creating or versioning one is always a separate, reviewed change in the registry repository.
+Atrium follow-ups
+Atrium already shows who publishes and subscribes to each message and at which pinned version, so it needs four small changes and no new store or ingest path.
+What exists today:
+• Each System’s CI posts its topology on merge to main (decision 0003). A topology message carries the pinned version as an xRegistry path in its schema field.
+• Atrium reads Pinakes in the background and joins its messages with the topology’s on the CloudEvents type (decision 0024).
+• Each publisher and subscriber shows its System’s pinned version, with a version-skew warning when a subscriber pins a version no publisher emits and a channels warning when a subscriber listens on another topic than the publisher’s (decision 0025).
+Follow-up    Why    Size
+Read every version of a message, not only the default    Show the schema a version 1 subscriber is built against    Registry client
+Flag a pin to a version Pinakes does not hold    Portal-side mirror of sys check --registry    Registry client and one new warning kind
+Apply the boundary rule to messages the registry lacks    Today every such message gets the warning “Not in the registry: only the code declares this message”. It becomes information when every end is in one System, and stays a warning when the message crosses Systems    Catalog join
+Join only topology messages that carry a schema path    A private message must not merge with a registry message of the same name    Catalog join
+Mark decisions 0024 and 0025 as Accepted    Both are implemented and this spec relies on them    Documentation
+The unknown-version warning is only as fresh as the publishing step from the registry repository to Pinakes. A correctly merged pin can show as unknown until that step has run. The CI guard reads git directly and does not have this delay.
+The CLI’s impact list on message version uses the existing GET /api/messages/{name}, which returns each end with its pinned version. The list is a lower bound: Atrium knows only the Systems that post their topology to it.
+Not covered here: a per-environment view of pins. Atrium shows each System’s main branch, and the deployed view is an open question in Atrium’s own design document.
+Migration and documentation
+Nothing in this area has been released, so the change is a matter of ordering work in the pre-release, not of supporting old installs. The CLI surface comes first, because it can be tried against a local registry folder before any git resolution exists.
+Step    Delivers    Depends on
+1. registry configuration and --registry with a local path    No more --from on every command    None
+2. message create and message version writing the folder layout; export generator    No hand-written registry content    1
+3. Implicit pin on int create; --local; sys update --message; message add prints its replacement and exits    The tutorial flow in the Walkthrough, and private messages    1
+4. Git resolution, lock file version 2, sys check --registry    Separate repositories    3
+5. int update with template support    A second message on an existing Component    3
+6. Atrium follow-ups    Boundary rule, unknown-version warning, all versions shown    4
+Steps 1 to 3 are enough to rewrite the tutorial. Step 4 is what makes the design work outside a mono-repo.
+Templates
+• The CI workflow that intropy-templates generates gains a sys check --registry step beside the topology post.
+• Component templates need a way to add a route or publication to an existing Component, for int update.
+Documentation
+• Tutorial. Chapter 1 becomes message create and message show. The pin appears as an output line of int create in chapters 2 and 3, and the lock file is inspected there. Chapter 4 becomes message version and sys update --message. The registry is set once at the start, with a note that the folder stands in for a registry repository.
+• A how-to for separate repositories. The draft-pin flow (registry branch, draft pin, registry merge request, re-pin, CI guard) cannot be shown in a local tutorial and gets its own page.
+• CLI reference. A new message page; int gains update and the pin rules; sys gains update and check, which the reference does not cover today.
+The tutorial is rewritten only when steps 1 to 3 exist in a build, and is then run end to end before it is published, as the current version was.
+Open decisions
+Seven questions are not settled by this spec. The first two affect the CLI surface and should be decided before step 2.
+Decision    Options    This spec assumes
+One registry per customer, or one shared registry    Per customer: one registry repository and one Pinakes instance each. Shared: one registry, with Atrium narrowing by ATRIUM_REGISTRY_GROUPS as decision 0012 describes.    Per customer. The lock file then names one registry, and Atrium’s group filter is no longer needed.
+How a message’s CloudEvents type is formed    The bare message name (product-updated), unique across the registry. Or derived from group and name (fluxia.product.product-updated), unique by construction.    Bare name with a uniqueness check. Derived types are safer but change what publishers emit and what Atrium shows.
+Contract style for private messages    Hand-written C# in Contracts. Or schema-first like shared messages, with the schema stored in the System and not pinned.    Hand-written C#. Schema-first gives one code generation path and makes promotion a file move, but requires a schema for every private message.
+How registry content gets from git to Pinakes    A CI job in the registry repository that generates the xRegistry document and pushes it. Or Pinakes pulling the repository itself.    Not decided. The CLI does not depend on it.
+How a subscriber finds the publisher’s topic    Keep passing it by hand. Or have int create --subscribes look it up in Atrium when configured. Or record a default topic on the message.    By hand, with the two values channel and topic in chapter 3 reduced to one. Atrium’s channels warning catches a mismatch after the fact.
+message create without --schema    Require the flag. Or scaffold a starter schema file and create the message from it.    Require the flag.
+APIs in the registry    The same create and version flow under an api noun for OpenAPI documents.    Out of scope. The folder layout leaves room for it.
+</pasted_content id="239b">
+
+---
+
+What about now?
+
+
+<pasted_content id="239b">
+Message registry DX: CLI, registry layout and pins
+Dec 22, 2026 · @Robin Hultman
+Summary
+This spec changes three things in the message registry developer experience: registry content is written by the CLI instead of by hand, a pin becomes a side effect of declaring that a Component publishes or subscribes, and the registry is addressed as a git repository instead of a folder beside the code.
+The current pre-release (CLI v2.4.0-6, templates registry-schema-pins-7) has three problems, all visible in the message registry tutorial:
+1.  Hand-written registry content. Chapter 1 has the reader type about 70 lines of xRegistry JSON in which only the schema is real input. Chapter 4 adds a version by editing isdefault and typing an xid by hand.
+2.  An explicit pin step. intropy message add must run before intropy int create --publishes, and it is reused under the same name to upgrade a pin.
+3.  A mono-repo assumption. The registry is located by relative path (--from registry/export.json), and the lock file records no registry identity.
+The noun model
+Each CLI noun owns one thing. message stops writing into Systems and becomes registry-facing only.
+Noun    Owns    Verbs
+message    A contract in the registry    create, version, list, show
+int    A Component that uses contracts    create, update
+sys    A System’s pins and host    create, update, check
+Assumptions
+• Registry content lives in a git repository, one per customer. The Pinakes service is published from it and serves Atrium and Limen. The CLI reads git, never the service.
+• Systems live in their own repositories, on GitLab as often as on GitHub. A mono-repo is the special case where the registry reference is a relative path.
+• JSON Schema is covered first. XSD follows the same commands and layout.
+Private and shared messages
+The registry is for messages that cross a System boundary. A message whose publisher and subscribers are all in one System stays private to that System and never touches the registry.
+    Private message    Shared message
+Who uses it    Publisher and all subscribers in one System    Two or more Systems
+Where the contract lives    The System’s Contracts project, as hand-written C#    The registry, as a schema
+How it is declared    --publishes <name> --local    --publishes <name>
+Who reviews a change    The System’s own merge request    A registry merge request
+What catches a breaking change    The compiler: both ends build against the same project    The compatibility check and pins
+Name must be unique    Within the System, and not taken by a registry message    Across the registry
+The registry’s review, naming and compatibility rules exist to coordinate teams that do not share a build. Inside one System there is nothing to coordinate, so none of them apply.
+The boundary rule
+A message that crosses a System boundary must be in the registry. The CLI cannot check this, because it sees one repository. Atrium can, because it holds every System’s topology (see Atrium follow-ups).
+Promoting a private message
+When a second System needs a private message, it becomes a shared one:
+1.  Write a schema for the existing contract and run message create in the registry working tree.
+2.  In the publishing System, run intropy sys update --message <name>. The message changes from local to pinned, and the build now generates the contract type from the stored schema.
+3.  Delete the hand-written type from Contracts. It has the same name as the generated one, so the build fails with a duplicate type until it is gone. In the first release the CLI does not delete it; sys update --message detects the file and prints its path with the instruction.
+4.  Fix what the compiler reports. The generated type’s constructor and property types can differ from the hand-written record.
+5.  The subscribing System scaffolds with --subscribes <name> as for any shared message.
+Step 1 is manual in the first release. Generating a starter schema from the C# type is a possible later addition.
+CLI surface
+The CLI gains message create, message version and int update, pins implicitly on int create, moves pin upgrades to sys update --message, and drops message add. Outputs below are proposed, not captured from a build.
+intropy message create <name> --group <group> --schema <file> [flags]
+intropy message version <name> --schema <file> [flags]
+intropy message list [flags]
+intropy message show <name> [flags]
+
+intropy int create <template> --publishes|--subscribes <message>[@<version>] [--local] [flags]
+intropy int update <component> --publishes|--subscribes <message>[@<version>] [--local] [flags]
+
+intropy sys update --message <message>[@<version>] [flags]
+intropy sys check [--registry]
+intropy message create
+Creates a message and version 1 of its schema in a registry working tree. The schema file is the only authored input; ids, the schema reference and the default-version marker are derived.
+Flag    Description
+--group <group>    Message group, for example fluxia.product. Required. Created if it does not exist.
+--schema <file>    JSON Schema (later XSD) for the payload. Required. Copied into the registry.
+--description <text>    One-line description shown by message show and in Atrium.
+--require <attrs>    CloudEvents attributes every event must carry, comma-separated, for example subject,time. type is always required.
+--registry <path>    Registry working tree to write to. Defaults to the configured registry when it is a local path.
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+created fluxia.product/product-updated @ version 1
+wrote   registry/fluxia.product/product-updated/message.yaml
+wrote   registry/fluxia.product/product-updated/v1.schema.json
+next:   commit and open a merge request in the registry repository
+Behaviour:
+• It writes files and nothing else. It does not commit, push or open a merge request.
+• It refuses when the message already exists, and names message version as the command to use.
+• It refuses when the CloudEvents type is already used by a message in another group (see Registry rules).
+• It needs a working tree. When the configured registry is a git URL, it fails with a hint to clone the repository and pass --registry <path>.
+intropy message version
+Adds the next schema version to an existing message and makes it the default.
+Flag    Description
+--schema <file>    The new schema. Required.
+--allow-breaking    Record the version even when the compatibility check fails.
+--registry <path>    Registry working tree to write to.
+intropy message version product-updated --schema product-updated.v2.schema.json
+compatible with version 1: added optional property brand
+created fluxia.product/product-updated @ version 2 (default)
+wrote   registry/fluxia.product/product-updated/v2.schema.json
+Behaviour:
+• Earlier versions stay in the registry, because Systems pin them.
+• The new schema is compared with the previous version. A removed property, a changed type or a new required property fails the command unless --allow-breaking is set.
+• When an Atrium URL is configured, a failed check also lists the Systems that pin the previous version. Without Atrium the check still runs; it only omits that list.
+intropy message list and show
+Both read the configured registry. show lists every version and marks the default.
+intropy message show product-updated
+message:   product-updated
+group:     fluxia.product
+type:      product-updated
+envelope:  CloudEvents/1.0 (required: type, subject, time)
+format:    JsonSchema/draft-07
+versions:  1, 2 (default)
+registry:  git@gitlab.example.com:fluxia/pinakes-registry.git @ 4f1c2ab
+Implicit pin on intropy int create
+--publishes and --subscribes pin the message as part of scaffolding. There is no separate pin step.
+1.  If the System already pins the message, that pin is used and the registry is not read. This is today’s behaviour.
+2.  If a Component in the System already declares the message as private, that declaration is used. No flag is needed and the registry is not read. Systems scaffolded before registry pins keep working this way.
+3.  Otherwise the message is resolved from the registry, its default version (or @<version>) is pinned in Contracts/contracts.lock.json, and the schema is stored beside it.
+4.  If the registry has no such message, the command fails and names the two ways forward: message create for a shared message, or --local for a new private one. It never creates a registry contract, and it never creates a private message on its own.
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+pinned product-updated @ version 1 from fluxia/pinakes-registry @ 4f1c2ab
+stored Contracts/schemas/product-updated/product-updated.schema.json
+created product-extractor (template extractor)
+created dependency Contracts from template shared-contracts
+An @<version> that disagrees with an existing pin fails and names sys update --message. A pin is per System, so one Component cannot move it for the others.
+Private messages with --local
+--local declares a message that is private to the System. Nothing is pinned and the registry is not read.
+intropy int create extractor -n OrderValidator --publishes order-validated --local -s topic=orders
+intropy int create loader -n OrderWriter --subscribes order-validated --local -s topic=orders
+local   order-validated (contract OrderValidated in Contracts)
+created order-validator (template extractor)
+created dependency Contracts from template shared-contracts
+• The flag is needed only to declare a new private message. Once a Component in the System declares the name, other Components use it with plain --publishes or --subscribes (rule 2 above).
+• --local covers every message named in the command. A Component that needs both a private and a shared message is created with one kind and gets the other through int update.
+• The contract is a C# type in the Contracts project, written by hand, as the templates produced before registry pins.
+• The flag is explicit on purpose. Without it, a mistyped name of a shared message would silently create a private one.
+• --local is refused for a name the System already pins, and for a name the configured registry holds, so a private message cannot shadow a shared one. The registry check is skipped when the registry cannot be reached.
+• The topology carries a private message without a schema path. That absence is how Atrium tells private from shared.
+• --local and @<version> cannot be combined.
+intropy int update
+Adds a message to an existing Component: a second route on a loader, or a second publication on an extractor. It follows the same three pin rules as int create.
+intropy int update catalog-loader --subscribes product-deleted
+This command is new and needs template support for adding a route to a scaffolded Component. Without it, removing message add leaves no way to give an existing Component another message.
+intropy sys update --message
+Moves a System’s pin and updates the host in one step.
+intropy sys update --message product-updated
+re-pinned product-updated @ version 2 (was 1) from fluxia/pinakes-registry @ 9be03d1
+stored Contracts/schemas/product-updated/product-updated.schema.json
+updated host: pinned 1 message(s)
+next:   rebuild the components that use ProductUpdated
+• Without @<version>, the pin moves to the registry’s default version.
+• --message is repeatable. --message '*' moves every pin to its default version.
+• sys update without --message never moves a pin. It only brings the host in line with the lock file, as today.
+• The command plans before it writes. It resolves the new pin and works out the host update first, and stops with nothing written if the host update cannot be applied (for example when generated host files have been edited). The lock file, the stored schema and the host are then written together, so the lock is never left ahead of the host.
+intropy sys check
+sys check keeps its current job, comparing the host with the lock file, and stays offline. sys check --registry adds one check for CI: every pin must exist on the registry’s default branch (see Draft pins).
+Configuration
+The registry is set once per workspace instead of on every command.
+Source    Example
+--registry flag    --registry ../pinakes-registry
+INTROPY_REGISTRY    git@gitlab.example.com:fluxia/pinakes-registry.git
+registry in the CLI configuration    Same file and precedence as templateRepo
+The value is a git URL or a local path. A URL takes an optional #<ref> to follow a branch or tag other than the default branch. The flag wins over the environment variable, which wins over the configuration file.
+A relative path in the configuration file is resolved against that file’s folder. A relative path in INTROPY_REGISTRY or --registry is resolved against the current directory, so an exported value should be absolute: export INTROPY_REGISTRY="$PWD/registry".
+The existing registryUrl configuration key is on the main branch already. It is still read, as a deprecated alias of registry, and prints a warning that names the new key.
+Removed
+Removed or deprecated    Replaced by
+intropy message add <message> <system> (first pin)    int create and int update pin implicitly
+intropy message add (re-pin)    sys update --message
+--from <file> and --registry-url <url>    --registry and the registry configuration key
+registryUrl configuration key (deprecated, still read)    registry configuration key
+Walkthrough
+The tutorial’s four chapters reduce to the commands below. The reader writes two schema files and no registry JSON, and never runs a pin command.
+# Once per workspace
+export INTROPY_REGISTRY="$PWD/registry"
+
+# 1. Define the message
+intropy message create product-updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time
+intropy message show product-updated
+
+# 2. Publish from product consolidation (pins version 1)
+cd product-consolidation
+intropy int create extractor -n ProductExtractor --publishes product-updated -s topic=products
+intropy sys create -n ProductConsolidation -o host
+
+# 3. Subscribe in product catalog (pins version 1, in its own lock file)
+cd ../product-catalog
+intropy int create loader -n CatalogLoader --subscribes product-updated -s topic=products
+intropy sys create -n ProductCatalog -o host
+
+# 4. Change the schema, then move one System at a time
+cd ..
+intropy message version product-updated --schema product-updated.v2.schema.json
+cd product-consolidation && intropy sys update --message product-updated
+cd ../product-catalog    && intropy sys update --message product-updated
+Step    Today    Proposed
+Define the message    Hand-write registry/export.json    message create
+Pin in each System    message add per System, before any code exists    Part of int create
+Add version 2    Edit isdefault, paste a version block with a typed xid    message version
+Move a System to version 2    message add, then sys update, with sys check between    sys update --message
+Locate the registry    --from on every command    Set once
+Registry repository layout
+The registry repository holds one folder per message with schemas as real files. The xRegistry export is generated from it and is never edited or committed.
+pinakes-registry/
+  registry.yaml                     # registryid, xRegistry specversion
+  fluxia.product/
+    product-updated/
+      message.yaml                  # description, envelope, versions, default
+      v1.schema.json
+      v2.schema.json
+# fluxia.product/product-updated/message.yaml
+type: product-updated
+description: A consolidated product was created or changed.
+envelope: CloudEvents/1.0
+require: [subject, time]
+format: JsonSchema/draft-07
+versions:
+  - id: "1"
+    schema: v1.schema.json
+    deprecated:                 # optional, on a version or on the message
+      effective: 2027-03-01
+      alternative: "2"
+  - id: "2"
+    schema: v2.schema.json
+    default: true
+What the format covers and what it leaves out:
+Item    In message.yaml    Note
+Deprecation    Yes, optional    On a version or on the whole message. message show and sys check --registry report a pin to a deprecated version as a notice, not a failure.
+Endpoints and channels    No    Pinakes holds contracts only. Who publishes and subscribes, and on which topic, is topology (Atrium decision 0024).
+Schema references    Within the registry only    A schema may $ref other schema files in the registry repository. They are bundled into the stored copy when a System pins. A schema outside the repository (dataschemauri) is not supported.
+The exact attributes Pinakes requires in the generated xRegistry document have not been checked against this format (see Open decisions).
+Reasons for leaving the single export.json:
+• Merge conflicts. Two merge requests that each add a message touch the same file today. With a folder per message they touch different files.
+• XSD. An XSD embedded in a JSON string cannot be reviewed or validated by ordinary tools. As a file it can.
+• Review. A schema change shows as a diff of a schema file, with no surrounding registry structure.
+The CLI owns message.yaml and the folder structure. People edit schema files and descriptions, and use message create and message version for everything else.
+The registry repository’s CI generates the xRegistry document from this layout and publishes it to the Pinakes service. That step also validates the tree: every referenced schema file exists, every schema parses, and message types are unique. The publishing mechanism itself is outside this spec (see Open decisions).
+Git resolution and the lock file
+The CLI reads the registry with plain git, so it works the same against GitLab, GitHub, Azure DevOps and on-premises servers. No forge API is used.
+Resolution
+1.  Resolve. git ls-remote <url> <ref> turns the default branch, or the #<ref> from the configuration, into a commit.
+2.  Fetch. A blobless clone (--filter=blob:none) goes into a local cache keyed by URL. It has the full commit history, which the ancestor check in sys check --registry needs, and downloads file contents only for the commits it reads. A shallow clone cannot answer that check. Later commands fetch only when the remote commit has changed.
+3.  Read. Messages and schemas are read from the cached tree. message list and message show search it locally.
+4.  Pin. The lock file records the registry’s URL, the commit, the version’s xid and the hash of the stored schema.
+When the registry is a local path, steps 1 and 2 are skipped and the working tree is read as it is, including uncommitted changes. Every pin taken from a local path is a draft, whether or not the tree is a clean commit: a clean commit on a local branch is still not merged. The one exception is a registry in the same repository as the System (the mono-repo case), where the pin and the contract travel in the same commit and nothing is a draft.
+Authentication is whatever the user’s git already has: SSH keys or a credential helper locally, and a job token in CI. On GitLab, the System’s project must be on the registry project’s job token allowlist.
+Rules:
+• Builds never read the registry. They use the schema stored beside the lock file, as today.
+• Only int create, int update, sys update --message, sys check --registry and the message commands touch the registry.
+• A pinned message is never re-resolved implicitly. Moving a pin always takes sys update --message.
+Lock file, version 2
+{
+  "lockVersion": 2,
+  "registry": {
+    "id": "fluxia",
+    "url": "git@gitlab.example.com:fluxia/pinakes-registry.git"
+  },
+  "messages": [
+    {
+      "message": "product-updated",
+      "group": "fluxia.product",
+      "schema": "/schemagroups/fluxia.product/schemas/product-updated",
+      "schemaVersion": "/schemagroups/fluxia.product/schemas/product-updated/versions/1",
+      "format": "JsonSchema/draft-07",
+      "contract": "ProductUpdated",
+      "file": "schemas/product-updated/product-updated.schema.json",
+      "sha256": "4dac96055fe5a604f6a109c261aa5e293e77fc479462bb8445dc382e8e1d4024",
+      "commit": "4f1c2ab0",
+      "draft": false
+    }
+  ]
+}
+Field    New    Meaning
+registry.id    Yes    The registry’s id, from registry.yaml. One registry per lock file.
+registry.url    Yes    The registry’s git URL. For a pin from a local working tree it is that clone’s origin, or empty when it has none. Omitted when the registry is in the System’s own repository. A path on the developer’s machine is never written here.
+sha256    No    Hash of the stored schema file, that is, of the registry schema after the CLI’s formatting and bundling.
+commit    Yes    The registry commit the pin was read at. Each pin has its own, because pins are taken at different times. Empty for a draft.
+draft    Yes    true for every pin read from a local path outside the System’s repository.
+The xRegistry paths in schema and schemaVersion are kept. They are derived from group, message and version, and they are what the topology’s schema field carries to Atrium, so nothing changes downstream.
+A lock file with lockVersion: 1 is read as it is. The first command that writes it upgrades it to version 2 and fills registry from the configuration.
+Draft pins and the CI guard
+A System may pin a contract that is not merged in the registry yet, and CI stops that pin from reaching the main branch. Separate repositories make this case possible; in a mono-repo the same commit holds both sides.
+The flow for a publisher that needs a new message or version:
+1.  Clone the registry repository and create a branch.
+2.  Run message create or message version in that working tree.
+3.  In the System’s repository, point at the working tree: --registry ../pinakes-registry. int create or sys update --message pins from it and marks the pin draft: true.
+4.  Develop and test against the draft.
+5.  Open the registry merge request. When it is merged, run sys update --message against the configured registry. The pin is rewritten with the merged commit and draft: false.
+6.  Open the System’s merge request.
+sys check --registry
+Run in the System’s CI. It fails when any of these holds for a pin:
+Condition    Check
+The pin is a draft    draft is true
+The pinned commit is not on the registry’s default branch    git merge-base --is-ancestor <commit> <default branch> in the blobless clone
+The stored schema differs from the registry’s    The registry’s schema at the pinned commit is formatted and bundled exactly as on pinning, then hashed and compared with sha256
+The second check also catches a pin taken from a branch that was later rebased or deleted. The third catches a schema file edited by hand in the System’s repository.
+The hash comparison never uses the registry file’s raw bytes, because the stored copy is formatted and bundled and would not match a correct pin. This makes the formatting and bundling part of the lock format: a change to either needs a new lockVersion, or pins written by an older CLI fail the check.
+When the registry is in the System’s own repository there is no commit to test. The check then compares each stored schema with the registry folder in the same checkout.
+The command exits with code 1 and prints one line per failing pin, in the style of today’s sys check. Without --registry it stays offline and compares only the host with the lock file.
+Registry rules
+Three rules are enforced by the CLI when content is written and again by the registry repository’s CI, so a hand edit cannot bypass them.
+Message types are unique across the registry
+A CloudEvents type may be used by one message only, across all groups. Atrium joins the registry and the topology on the type alone (decision 0024), so two groups that each define customer-updated would show as one message.
+message create refuses a type that is already taken and names the message that holds it. Whether the type is the bare message name, as in the tutorial, or is derived from group and name is an open decision.
+A new version is checked against the previous one
+message version classifies the change before it writes anything.
+Change    Result
+Added optional property    Compatible
+Added required property    Breaking: existing publishers do not send it
+Removed property    Breaking: subscribers may read it
+Changed type or format of a property    Breaking
+Changed description or title only    Compatible
+A breaking change needs --allow-breaking. The check covers JSON Schema first. For XSD the first release reports every change as unchecked and requires the flag.
+This closes a gap the tutorial states in chapter 4: today neither message add nor sys check tests whether a new version breaks a subscriber.
+Using a contract never creates one
+int create, int update and sys update read the registry and never write to it. A contract is shared between teams, so creating or versioning one is always a separate, reviewed change in the registry repository.
+Atrium follow-ups
+Atrium already shows who publishes and subscribes to each message and at which pinned version, so it needs five small changes and no new store or ingest path.
+What exists today:
+• Each System’s CI posts its topology on merge to main (decision 0003). A topology message carries the pinned version as an xRegistry path in its schema field.
+• Atrium reads Pinakes in the background and joins its messages with the topology’s on the CloudEvents type (decision 0024).
+• Each publisher and subscriber shows its System’s pinned version, with a version-skew warning when a subscriber pins a version no publisher emits and a channels warning when a subscriber listens on another topic than the publisher’s (decision 0025).
+Follow-up    Why    Size
+Read every version of a message, not only the default    Show the schema a version 1 subscriber is built against    Registry client
+Flag a pin to a version Pinakes does not hold    Portal-side mirror of sys check --registry    Registry client and one new warning kind
+Join only topology messages that carry a schema path    A private message must not merge with a registry message of the same name    Catalog join
+Key a private message by System and type    Private names are unique only within a System. Keyed on type alone, two Systems that each have a private order-validated would show as one message crossing Systems    Catalog join
+Apply the boundary rule to private messages    A private declaration with subscribers and no publisher in its own System is the sign of a crossing. When another System publishes the same type on the same topic, both get the warning that the message must be in the registry. A private message with all its ends in one System is shown as information    Catalog join
+Mark decisions 0024 and 0025 as Accepted    Both are implemented and this spec relies on them    Documentation
+The unknown-version warning is only as fresh as the publishing step from the registry repository to Pinakes. A correctly merged pin can show as unknown until that step has run. The CI guard reads git directly and does not have this delay.
+The CLI’s impact list on message version uses the existing GET /api/messages/{name}, which returns each end with its pinned version. The list is a lower bound: Atrium knows only the Systems that post their topology to it.
+Not covered here: a per-environment view of pins. Atrium shows each System’s main branch, and the deployed view is an open question in Atrium’s own design document.
+Migration and documentation
+Registry pins exist only in pre-release builds, but parts of the surface are on the main branch already, the registryUrl configuration key among them. Those parts stay readable as deprecated. The CLI surface comes first, because it can be tried against a local registry folder before any git resolution exists.
+Step    Delivers    Depends on
+1. registry configuration and --registry with a local path; message create and message version writing the folder layout; export generator    No --from on every command and no hand-written registry content. One step, because the authoring commands are the first users of the configuration    None
+2. Implicit pin on int create; --local; sys update --message; message add prints its replacement and exits    The tutorial flow in the Walkthrough, and private messages    1
+3. Git resolution, lock file version 2, sys check --registry    Separate repositories    2
+4. int update with template support    A second message on an existing Component    2
+5. Atrium follow-ups    Boundary rule, unknown-version warning, all versions shown    3
+Steps 1 and 2 are enough to rewrite the tutorial. Step 3 is what makes the design work outside a mono-repo.
+Templates
+• The CI workflow that intropy-templates generates gains a sys check --registry step beside the topology post.
+• Component templates need a way to add a route or publication to an existing Component, for int update.
+Documentation
+• Tutorial. Chapter 1 becomes message create and message show. The pin appears as an output line of int create in chapters 2 and 3, and the lock file is inspected there. Chapter 4 becomes message version and sys update --message. The registry is set once at the start, with a note that the folder stands in for a registry repository.
+• A how-to for separate repositories. The draft-pin flow (registry branch, draft pin, registry merge request, re-pin, CI guard) cannot be shown in a local tutorial and gets its own page.
+• CLI reference. A new message page; int gains update and the pin rules; sys gains update and check, which the reference does not cover today.
+The tutorial is rewritten only when steps 1 and 2 exist in a build, and is then run end to end before it is published, as the current version was.
+Open decisions
+Eight questions are not settled by this spec. The first three affect what step 1 writes to disk and should be decided before it starts.
+Decision    Options    This spec assumes
+One registry per customer, or one shared registry    Per customer: one registry repository and one Pinakes instance each. Shared: one registry, with Atrium narrowing by ATRIUM_REGISTRY_GROUPS as decision 0012 describes.    Per customer. The lock file then names one registry, and Atrium’s group filter is no longer needed.
+How a message’s CloudEvents type is formed    The bare message name (product-updated), unique across the registry. Or derived from group and name (fluxia.product.product-updated), unique by construction.    Bare name with a uniqueness check. Derived types are safer but change what publishers emit and what Atrium shows.
+What message.yaml must carry for Pinakes    The format in this spec: type, description, envelope, versions and optional deprecation. Or more, if the generated xRegistry document needs attributes this format cannot supply.    The format in this spec. Deprecation is included now; endpoints are left out. To be checked against what Pinakes requires before step 1 writes files.
+Contract style for private messages    Hand-written C# in Contracts. Or schema-first like shared messages, with the schema stored in the System and not pinned.    Hand-written C#. Schema-first gives one code generation path and makes promotion a file move, but requires a schema for every private message.
+How registry content gets from git to Pinakes    A CI job in the registry repository that generates the xRegistry document and pushes it. Or Pinakes pulling the repository itself.    Not decided. The CLI does not depend on it.
+How a subscriber finds the publisher’s topic    Keep passing it by hand. Or have int create --subscribes look it up in Atrium when configured. Or record a default topic on the message.    By hand, with the two values channel and topic in chapter 3 reduced to one. Atrium’s channels warning catches a mismatch after the fact.
+message create without --schema    Require the flag. Or scaffold a starter schema file and create the message from it.    Require the flag.
+APIs in the registry    The same create and version flow under an api noun for OpenAPI documents.    Out of scope. The folder layout leaves room for it.
+</pasted_content id="239b">
+
+---
+
+yes
+
+---
+
+/Users/robinhultman/dev/intropy/intropy-pinakes
+
+---
+
+I had to rethink it again
+
+
+<pasted_content id="239b">
+Message registry DX: CLI, registry layout and pins
+Dec 22, 2026 · @Robin Hultman
+Summary
+This spec puts the CLI in front of the registry format Pinakes already has. Registry content is written by the CLI instead of by hand, a pin becomes a side effect of declaring that a Component publishes or subscribes, and Systems no longer need to share a repository with the registry. Pinakes keeps its rules, its API and its content format, with three small changes.
+The current pre-release (CLI v2.4.0-6, templates registry-schema-pins-7) has three problems, all visible in the message registry tutorial:
+1.  Hand-written registry content. Chapter 1 has the reader type about 70 lines of xRegistry JSON in which only the schema is real input.
+2.  An explicit pin step. intropy message add must run before intropy int create --publishes, and it is reused under the same name to upgrade a pin.
+3.  A mono-repo assumption. The registry is located by relative path (--from registry/export.json), and the lock file records no registry identity.
+The noun model
+Each CLI noun owns one thing. message stops writing into Systems and becomes registry-facing only.
+Noun    Owns    Verbs
+message    A contract in the registry    create, version, deprecate, check, list, show
+int    A Component that uses contracts    create, update
+sys    A System’s pins and host    create, update, check
+What Pinakes already decides
+These are settled in Pinakes and this spec builds on them instead of restating them.
+Topic    Decided in Pinakes
+Installation    One Pinakes install and one content repository per customer
+Source of content    A git content repository. The pods clone it, build each commit, and refuse one that fails the build or changes a published version
+Content format    registry/messagegroups/, registry/schemagroups/, registry/apigroups/, labels.yaml, registry.yaml
+Identity    A message id is its CloudEvents type and is unique across the whole registry
+Versions    A published schema version never changes. Every new version must be forward compatible with the one before it, and the check cannot be switched off
+Formats    JSON Schema 2020-12 and XSD 1.0 for payloads, OpenAPI 3.1 for APIs
+Topology    Publishers, subscribers, channels and protocols are not in the registry
+Callers    The CLI, Atrium and other services read the API with a bearer token. The CLI signs people in with intropy login; CI uses workload identity
+What the CLI reads
+• Published contracts come from the Pinakes API, as today. Git is not read by the CLI for published content: a commit on the main branch is not necessarily what Pinakes serves, because the pods can reject it.
+• A local working tree of the content repository is used for authoring and for drafts. The CLI builds it in process with Pinakes’ registry package, the same code the pods and CI run.
+Private and shared messages
+The registry is for messages that cross a System boundary. A message whose publisher and subscribers are all in one System stays private to that System and never touches the registry.
+    Private message    Shared message
+Who uses it    Publisher and all subscribers in one System    Two or more Systems
+Where the contract lives    The System’s Contracts project, as hand-written C#    The registry, as a schema
+How it is declared    --publishes <name> --local    --publishes <name>
+Who reviews a change    The System’s own merge request    A registry merge request
+What catches a breaking change    The compiler: both ends build against the same project    The compatibility check and pins
+Name must be unique    Within the System, and not taken by a registry message    Across the registry
+The registry’s review, naming and compatibility rules exist to coordinate teams that do not share a build. Inside one System there is nothing to coordinate, so none of them apply.
+The boundary rule
+A message that crosses a System boundary must be in the registry. The CLI cannot check this, because it sees one repository. Atrium can, because it holds every System’s topology (see Atrium follow-ups).
+Promoting a private message
+When a second System needs a private message, it becomes a shared one:
+1.  Write a schema for the existing contract and run message create in the registry working tree.
+2.  In the publishing System, run intropy sys update --message <name>. The message changes from local to pinned, and the build now generates the contract type from the stored schema.
+3.  Delete the hand-written type from Contracts. It has the same name as the generated one, so the build fails with a duplicate type until it is gone. In the first release the CLI does not delete it; sys update --message detects the file and prints its path with the instruction.
+4.  Fix what the compiler reports. The generated type’s constructor and property types can differ from the hand-written record.
+5.  The subscribing System scaffolds with --subscribes <name> as for any shared message.
+Step 1 is manual in the first release. Generating a starter schema from the C# type is a possible later addition.
+CLI surface
+The CLI gains message create, message version, message deprecate, message check and int update, pins implicitly on int create, moves pin upgrades to sys update --message, and drops message add. Outputs below are proposed, not captured from a build.
+intropy message create <type> --group <group> --schema <file> --label <key=value> [flags]
+intropy message version <type> --schema <file> [flags]
+intropy message deprecate <type> --effective <date> [--removal <date>] [--alternative <type>]
+intropy message check
+intropy message list [flags]
+intropy message show <type> [flags]
+
+intropy int create <template> --publishes|--subscribes <type>[@<version>] [--local] [flags]
+intropy int update <component> --publishes|--subscribes <type>[@<version>] [--local] [flags]
+
+intropy sys update --message <type>[@<version>] [flags]
+intropy sys check [--registry]
+A message is named by its CloudEvents type everywhere, for example fluxia.product.updated. That is its id in the registry, the name in the topology and the key Atrium joins on.
+intropy message create
+Creates a message and version 1 of its payload schema in a working tree of the content repository. The schema file is the only authored input. The CLI writes the message definition and the schema Resource, which are two entities in two folders in the registry format, in one step.
+Flag    Description
+--group <group>    Message group, for example fluxia.product. Required. The message group and the schema group of the same id are created if they do not exist.
+--schema <file>    JSON Schema 2020-12 or XSD 1.0 for the payload. Required. Copied into the registry as version 1.
+--label <key=value>    Repeatable. registry/labels.yaml names the labels a message must carry; today that is intropy.io:data-classification.
+--description <text>    Description shown by message show and in Atrium.
+--require <attrs>    CloudEvents attributes every event must carry, comma-separated, for example subject,time. type is always required and fixed to the message id.
+--schema-id <id>    Schema id. Defaults to the type without its group prefix, with dots as hyphens, plus .v1: fluxia.product.updated gives updated.v1.
+--replaces <type>    Publish this message as the successor of an existing one. See Breaking changes.
+--registry-path <dir>    Content working tree to write to. Defaults to registryPath from the configuration.
+intropy message create fluxia.product.updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time \
+  --label intropy.io:data-classification=internal
+created message fluxia.product.updated in group fluxia.product
+created schema  /schemagroups/fluxia.product/schemas/updated.v1 @ version 1
+wrote   registry/messagegroups/fluxia.product/fluxia.product.updated.yaml
+wrote   registry/schemagroups/fluxia.product/updated.v1/schema.yaml
+wrote   registry/schemagroups/fluxia.product/updated.v1/1.json
+build   ok (0 errors, 0 warnings)
+next:   commit and open a merge request in the content repository
+Behaviour:
+• It writes files, then runs the registry build on the working tree and reports the result. A build error leaves the files in place and exits non-zero.
+• It does not commit, push or open a merge request.
+• It refuses when the message exists, and names message version.
+• Uniqueness of the type, required labels, the schema format and agreement between message and schema are checked by the build, not by separate CLI logic.
+intropy message version
+Adds the next version of a message’s schema. The newest version becomes the default on its own; nothing else is edited.
+intropy message version fluxia.product.updated --schema product-updated.v2.schema.json
+wrote   registry/schemagroups/fluxia.product/updated.v1/2.json
+build   ok: version 2 is forward compatible with version 1
+• The build decides whether the version is allowed. There is no flag to override it.
+• When the build refuses the version, the CLI prints the build’s message and removes the file it wrote. The way forward is a new message (Breaking changes).
+• Published versions are never edited. A correction is the next version.
+Breaking changes: create --replaces
+A change the build cannot prove forward compatible is published as a new message type beside the old one. --replaces does the three edits that make up that path.
+intropy message create fluxia.product.updated.v2 --group fluxia.product \
+  --schema product-updated.next.schema.json --replaces fluxia.product.updated \
+  --removal 2027-06-01
+1.  Creates schema updated.v2 with the new document as version 1.
+2.  Creates the message fluxia.product.updated.v2, copying labels, description and envelope from the old message.
+3.  Marks the old message deprecated, with the new one as alternative and the given removal date.
+The type is new because subscribers filter on it: a subscriber of the old type never receives an event it cannot read. The publisher sends both types until the removal date.
+This path is common for XSD payloads. An XSD version may differ from the previous one only in annotations, comments and formatting, so every real change to an XSD is a new message.
+intropy message deprecate
+Writes the deprecated block (effective, removal, alternative) on a message, or on one schema version with @<version>. Deprecation is metadata in YAML; version documents are never touched and nothing is deleted.
+intropy message check
+Runs what the content repository’s CI runs, without Docker: the registry build and the immutability check against the merge base with the main branch. It exists so that a hand edit to the content can be verified with the same code.
+intropy message list and show
+Both read the Pinakes API, or a working tree when --registry-path is given. show lists every schema version, marks the default, and shows deprecation.
+message:   fluxia.product.updated
+group:     fluxia.product
+labels:    intropy.io:data-classification=internal
+envelope:  CloudEvents/1.0 (required: type, subject, time)
+schema:    /schemagroups/fluxia.product/schemas/updated.v1
+format:    JsonSchema/draft/2020-12
+versions:  1, 2 (default)
+registry:  https://registry.fluxia.example
+Implicit pin on intropy int create
+--publishes and --subscribes pin the message as part of scaffolding. There is no separate pin step.
+1.  If the System already pins the message, that pin is used and the registry is not read. This is today’s behaviour.
+2.  If a Component in the System already declares the message as private, that declaration is used. No flag is needed and the registry is not read. Systems scaffolded before registry pins keep working this way.
+3.  Otherwise the message is resolved from the registry, the default version of its schema (or @<version>) is pinned in Contracts/contracts.lock.json, and the schema is stored beside it.
+4.  If the registry has no such message, the command fails and names the two ways forward: message create for a shared message, or --local for a new private one. It never creates a registry contract, and it never creates a private message on its own.
+intropy int create extractor -n ProductExtractor --publishes fluxia.product.updated -s topic=products
+pinned  fluxia.product.updated @ /schemagroups/fluxia.product/schemas/updated.v1/versions/1
+stored  Contracts/schemas/fluxia.product.updated/updated.schema.json
+created product-extractor (template extractor)
+created dependency Contracts from template shared-contracts
+• An @<version> that disagrees with an existing pin fails and names sys update --message. A pin is per System, so one Component cannot move it for the others.
+• Pinning a deprecated message or version prints a warning with the alternative and the removal date. Pinning one whose removal date has passed is refused.
+Private messages with --local
+--local declares a message that is private to the System. Nothing is pinned and the registry is not read.
+intropy int create extractor -n OrderValidator --publishes order-validated --local -s topic=orders
+intropy int create loader -n OrderWriter --subscribes order-validated -s topic=orders
+• The flag is needed only to declare a new private message. Once a Component in the System declares the name, other Components use it with plain --publishes or --subscribes (rule 2 above).
+• --local covers every message named in the command. A Component that needs both a private and a shared message is created with one kind and gets the other through int update.
+• The contract is a C# type in the Contracts project, written by hand, as the templates produced before registry pins.
+• The flag is explicit on purpose. Without it, a mistyped name of a shared message would silently create a private one.
+• --local is refused for a name the System already pins, and for a name the registry holds, so a private message cannot shadow a shared one. The registry check is skipped when the registry cannot be reached.
+• The topology carries a private message without a schema path. That absence is how Atrium tells private from shared.
+intropy int update
+Adds a message to an existing Component: a second route on a loader, or a second publication on an extractor. It follows the same four rules as int create.
+intropy int update catalog-loader --subscribes fluxia.product.deleted
+This command is new and needs template support for adding a route to a scaffolded Component. Without it, removing message add leaves no way to give an existing Component another message.
+intropy sys update --message
+Moves a System’s pin and updates the host in one step.
+intropy sys update --message fluxia.product.updated
+re-pinned fluxia.product.updated @ version 2 (was 1)
+stored    Contracts/schemas/fluxia.product.updated/updated.schema.json
+updated   host: pinned 1 message(s)
+next:     rebuild the components that use ProductUpdated
+• Without @<version>, the pin moves to the schema’s default version.
+• --message is repeatable. --message '*' moves every pin to its default version.
+• sys update without --message never moves a pin. It only brings the host in line with the lock file, as today.
+• The command plans before it writes. It resolves the new pin and works out the host update first, and stops with nothing written if the host update cannot be applied (for example when generated host files have been edited). The lock file, the stored schema and the host are then written together, so the lock is never left ahead of the host.
+• A pin cannot move to another message. Moving a System from fluxia.product.updated to fluxia.product.updated.v2 is a new publication or subscription, added with int update.
+intropy sys check
+sys check keeps its current job, comparing the host with the lock file, and stays offline. sys check --registry adds the CI checks that every pin is published and unchanged (see Draft pins).
+Configuration
+Two settings, for two different things.
+Setting    Flag and variable    Meaning
+registryUrl    --registry-url, INTROPY_REGISTRY_URL    The customer’s Pinakes. Source of published contracts. This key exists today and is unchanged.
+registryPath    --registry-path, INTROPY_REGISTRY_PATH    A working tree of the content repository. Where the message authoring commands write, and where a draft pin is read from.
+• Authoring commands (message create, version, deprecate, check) always write to the path.
+• Pinning commands read Pinakes at the URL. Two exceptions: when the path is inside the System’s own git repository, the path is read and the pin is not a draft; and when --registry-path is given on the command line, that tree is read and the pin is a draft.
+• With only registryPath set, the path is the registry. This is the tutorial.
+• A relative path in the configuration file is resolved against that file’s folder. A relative path in the variable or the flag is resolved against the current directory, so an exported value should be absolute: export INTROPY_REGISTRY_PATH="$PWD/registry".
+Removed
+Removed    Replaced by
+intropy message add <message> <system> (first pin)    int create and int update pin implicitly
+intropy message add (re-pin)    sys update --message
+--from <export.json>    --registry-path <dir>, which reads the content format and builds it in process
+Walkthrough
+The tutorial’s four chapters reduce to the commands below. The reader writes two schema files and no registry content, and never runs a pin command. No Pinakes is running: with only a registry path set, the folder is the registry.
+# Once per workspace
+mkdir registry
+export INTROPY_REGISTRY_PATH="$PWD/registry"
+
+# 1. Define the message
+intropy message create fluxia.product.updated --group fluxia.product \
+  --schema product-updated.schema.json --require subject,time \
+  --label intropy.io:data-classification=internal
+intropy message show fluxia.product.updated
+
+# 2. Publish from product consolidation (pins version 1)
+cd product-consolidation
+intropy int create extractor -n ProductExtractor --publishes fluxia.product.updated -s topic=products
+intropy sys create -n ProductConsolidation -o host
+
+# 3. Subscribe in product catalog (pins version 1, in its own lock file)
+cd ../product-catalog
+intropy int create loader -n CatalogLoader --subscribes fluxia.product.updated -s topic=products
+intropy sys create -n ProductCatalog -o host
+
+# 4. Add a version, then move one System at a time
+cd ..
+intropy message version fluxia.product.updated --schema product-updated.v2.schema.json
+cd product-consolidation && intropy sys update --message fluxia.product.updated
+cd ../product-catalog    && intropy sys update --message fluxia.product.updated
+Step    Today    Proposed
+Define the message    Hand-write registry/export.json    message create
+Pin in each System    message add per System, before any code exists    Part of int create
+Add version 2    Edit isdefault, paste a version block with a typed xid    message version
+Move a System to version 2    message add, then sys update, with sys check between    sys update --message
+Locate the registry    --from on every command    Set once
+Two things in the current tutorial do not pass the Pinakes build and change with the rewrite: the schema declares draft-07 where the registry accepts 2020-12, and the message has no data-classification label. The message is also named by a full type (fluxia.product.updated) instead of the bare product-updated.
+Registry repository layout
+The CLI writes the content format Pinakes already defines. This spec adds no new format and no export generator; pinakes build, and the same code inside the CLI, turn the content into the xRegistry document.
+registry/
+  registry.yaml                         # registryid, name, baseurl
+  labels.yaml                           # labels each kind of entity must carry
+  messagegroups/
+    fluxia.product/
+      group.yaml                        # name, description, envelope
+      fluxia.product.updated.yaml       # one message: labels, envelope metadata, dataschemaxid
+  schemagroups/
+    fluxia.product/
+      group.yaml                        # format: JsonSchema/draft/2020-12
+      updated.v1/
+        schema.yaml                     # name, description, per-version deprecation
+        1.json                          # version documents, immutable once published
+        2.json
+One part of this tree is a proposed change to Pinakes: today a message group is a single file, messagegroups/fluxia.product.yaml, with every message of the group inside it. A folder per group with one file per message makes message create a pure file addition (see Changes to Pinakes). Until that change lands, the CLI edits the group file.
+What message create writes for one message:
+File    Content    Source
+The message file    name, description, labels, envelope, envelopemetadata, dataschemaformat, dataschemaxid, datacontenttype    Flags. The envelope metadata is generated from --require; the content type follows the schema format
+schema.yaml    name, description, format    Flags
+1.json or 1.xsd    The payload schema    The --schema file, byte for byte
+group.yaml, twice    Message group and schema group    Only when the group is new
+Rules of the format that the CLI respects and does not reimplement:
+• A message points at its schema Resource (dataschemaxid), not at a version. Adding a version does not touch the message.
+• The highest version is the default unless schema.yaml sets defaultversionid.
+• A schema group holds one format. XSD payloads live in their own group.
+• Version documents carry no root $id and no absolute registry URL. A reference to another registry schema is a host-relative Version URL (/schemagroups/...), in a JSON $ref and in an XSD schemaLocation alike.
+• Deprecation is the xRegistry deprecated attribute (effective, removal, alternative, docs), on a message or per version in schema.yaml.
+• The message carries no channel, topic, publisher, subscriber or protocol.
+Reading the registry and the lock file
+A pin is read from one of two sources, and the lock file records which contract version it is, not where it was fetched from.
+Source    Used when    How it is read
+Pinakes    registryUrl is set and the content is not in the System’s own repository    The xRegistry API, with the token from intropy login or CI’s workload identity. Responses are cached and revalidated
+The System’s own repository    registryPath points inside the same git repository as the System, or no git repository is involved (the tutorial)    The folder is built in process with the registry package
+A working tree elsewhere    --registry-path is given on a pinning command    Built in process. The pin is a draft
+Rules:
+• Builds never read the registry. They use the schema stored beside the lock file, as today.
+• Only int create, int update, sys update --message, sys check --registry and the message commands read it.
+• A pinned message is never re-resolved implicitly. Moving a pin always takes sys update --message.
+• Published versions are immutable in Pinakes, so a pin by xid always names the same bytes.
+Lock file, version 2
+{
+  "lockVersion": 2,
+  "registry": { "id": "fluxia" },
+  "messages": [
+    {
+      "message": "fluxia.product.updated",
+      "group": "fluxia.product",
+      "schema": "/schemagroups/fluxia.product/schemas/updated.v1",
+      "schemaVersion": "/schemagroups/fluxia.product/schemas/updated.v1/versions/1",
+      "format": "JsonSchema/draft/2020-12",
+      "contract": "ProductUpdated",
+      "file": "schemas/fluxia.product.updated/updated.schema.json",
+      "sha256": "4dac96055fe5a604f6a109c261aa5e293e77fc479462bb8445dc382e8e1d4024",
+      "imports": [],
+      "draft": false
+    }
+  ]
+}
+Field    New    Meaning
+registry.id    Yes    The registryid from the registry’s registry.yaml. sys check --registry refuses to compare against a registry with another id. No URL or path is stored: the hostname stays in configuration, where Pinakes expects it, and a path on a developer’s machine cannot leak into the file.
+sha256    No    Hash of the stored schema file.
+imports    Yes    For an XSD that imports other XSDs: one entry per imported version, each with its schemaVersion, file and sha256. Empty otherwise.
+draft    Yes    true when the pin was read from a working tree outside the System’s repository.
+What the stored copy is:
+• JSON Schema without registry references: the version document byte for byte.
+• JSON Schema that references other registry schemas: a bundle, with each referenced schema embedded under $defs and the references rewritten to local pointers. This is what the CLI does today.
+• XSD: the version document byte for byte, plus each imported version as its own file. XSD files cannot be bundled, since namespaces cannot be merged into one document.
+The bundling is part of the lock format: sys check --registry repeats it before it compares hashes, so a change to the bundler needs a new lockVersion.
+A lock file with lockVersion: 1 is read as it is. The first command that writes it upgrades it to version 2.
+Draft pins and the CI guard
+A System may pin a contract that Pinakes does not serve yet, and CI stops that pin from reaching the main branch.
+The flow for a publisher that needs a new message or version, with the content in its own repository:
+1.  Clone the content repository and create a branch.
+2.  Run message create or message version there. The build runs locally.
+3.  In the System’s repository, pin from the working tree: int create ... --registry-path ../registry-content, or sys update --message ... --registry-path ../registry-content. The pin is marked draft: true.
+4.  Develop and test against the draft.
+5.  Open the content merge request. When it is merged, the Pinakes pods pick it up within one poll interval.
+6.  Run sys update --message without the flag. The pin is re-read from Pinakes and draft becomes false. If the merged document is the one the draft was read from, nothing else changes.
+7.  Open the System’s merge request.
+When the content is in the System’s own repository, there is no draft: the contract and the pin are reviewed and merged in the same commit.
+sys check --registry
+Run in the System’s CI. It fails when any of these holds:
+Condition    Check
+The lock file belongs to another registry    registry.id differs from the configured registry’s id
+A pin is a draft    draft is true
+A pinned version is not published    Pinakes does not serve the pin’s schemaVersion
+A stored schema differs from the published one    The published version is bundled as on pinning, hashed and compared with sha256; the same for each import
+It reports, without failing, a pin to a deprecated message or version, with the alternative and the removal date.
+When the content is in the System’s own repository, the same checks run against that folder in the checkout instead of against Pinakes. Whether the pods serve the version yet is then a deploy-time question.
+At deploy time
+Pinakes already has pinakes gate, which waits until every pod serves a list of required versions before a producer deploys. The list it needs is exactly the schemaVersion values in the lock file. intropy manifests create can render the gate as a pre-sync hook from the lock, so the list is not maintained by hand.
+Rules the registry build enforces
+The CLI enforces no registry rules of its own. It runs the Pinakes build, through the imported registry package, and shows the build’s messages. The same build runs in the content repository’s CI and in the pods, so a rule cannot hold in one place and not in another.
+Rule    What the developer meets
+A message id and its CloudEvents type are unique across the registry    message create fails and the build names the message that holds the type
+Required labels are present and valid    message create fails without --label intropy.io:data-classification=...
+A message agrees with its schema    The content type is XML for XSD and JSON for JSON Schema. The CLI derives it, so this only shows after a hand edit
+A published version never changes    message check fails when a published version document differs from the merge base
+Every schema version is forward compatible with the one before    message version fails and names create --replaces
+References between registry documents resolve    A $ref or schemaLocation to a version that does not exist fails the build
+Forward compatibility
+A subscriber still on the older version must accept every event the newer version allows, because publishers upgrade first. For JSON Schema:
+Change in the new version    Allowed
+Add an optional property to an open object    Yes
+Make an optional property required    Yes
+Remove an enum value, or tighten a limit    Yes
+Edit title, description or examples    Yes
+Make a required property optional    No
+Add an enum value    No
+Widen a type    No
+Remove a property    No
+Payload objects stay open: an object with additionalProperties: false can never gain a property, and the build warns on one. For XSD only annotations, comments and formatting may change.
+When the build cannot prove a change safe it refuses it. There is no override, in the CLI or in the content.
+Using a contract never creates one
+int create, int update and sys update read the registry and never write to it. A contract is shared between teams, so creating or versioning one is always a separate, reviewed change in the content repository.
+Changes to Pinakes
+Pinakes keeps its rules, its API and its sync model. Three changes make it a better base for the CLI; none of them changes what is served.
+Change    Why    Cost
+One file per message: messagegroups/<group>/group.yaml plus one YAML file per message    Today every message of a group is in one file. message create then has to rewrite a file people also edit by hand, keeping comments and order, and two merge requests in one group conflict. Schemas already use a folder per schema    A loader change and a one-time move of existing content. The built output is identical, which the golden corpus can prove
+Write-side functions in the registry package: create a message with its schema, add a version, write a deprecation    The package already defines and validates the authoring format. With the writers beside it, the CLI, Groma and agents share one implementation, and the format is known in one repository    The package gains code that writes files. The service stays read-only
+A GitLab CI template for content repositories    The validation workflow (build, immutability, conformance) exists for GitHub Actions only, and customers’ repositories are often on GitLab    A second template to keep in step with the first
+Not proposed: any change to the compatibility rules, to immutability, or to the xRegistry model. The split of a contract into a message and a schema Resource stays; the CLI hides it by writing both.
+Atrium follow-ups
+Atrium already shows who publishes and subscribes to each message and at which pinned version, so it needs seven small changes and no new store or ingest path.
+What exists today:
+• Each System’s CI posts its topology on merge to main (decision 0003). A topology message carries the pinned version as an xRegistry path in its schema field.
+• Atrium reads Pinakes in the background and joins its messages with the topology’s on the CloudEvents type (decision 0024).
+• Each publisher and subscriber shows its System’s pinned version, with a version-skew warning when a subscriber pins a version no publisher emits and a channels warning when a subscriber listens on another topic than the publisher’s (decision 0025).
+Follow-up    Why    Size
+Read every version of a message’s schema, not only the default    Show the schema a version 1 subscriber is built against    Registry client
+Flag a pin to a version Pinakes does not serve    Portal-side mirror of sys check --registry    Registry client and one new warning kind
+Join only topology messages that carry a schema path    A private message must not merge with a registry message of the same name    Catalog join
+Key a private message by System and type    Private names are unique only within a System. Keyed on type alone, two Systems that each have a private order-validated would show as one message crossing Systems    Catalog join
+Apply the boundary rule to private messages    A private declaration with subscribers and no publisher in its own System is the sign of a crossing. When another System publishes the same type on the same topic, both get the warning that the message must be in the registry. A private message with all its ends in one System is shown as information    Catalog join
+Show deprecation    A deprecated message and its removal date belong beside its publishers and subscribers, who are the ones that must move    Registry client and message page
+Retire ATRIUM_REGISTRY_GROUPS    Decision 0012 assumes one registry for every customer. Pinakes is one install per customer, so there is nothing to narrow    Configuration and decision record
+Mark decisions 0024 and 0025 as Accepted    Both are implemented and this spec relies on them    Documentation
+Atrium and sys check --registry ask the same source, Pinakes, so they agree. Both can lag a merge by the pods’ poll interval, 30 seconds by default.
+message deprecate and message create --replaces can list the Systems that publish or subscribe to the old message from Atrium’s existing GET /api/messages/{name}, when an Atrium URL is configured. The list is a lower bound: Atrium knows only the Systems that post their topology to it.
+Not covered here: a per-environment view of pins. Atrium shows each System’s main branch, and the deployed view is an open question in Atrium’s own design document.
+Migration and documentation
+The work is ordered so that the authoring commands rest on Pinakes code from the start, and so that the tutorial flow can be tried against a local folder before anything depends on a running Pinakes. registryUrl and reading the Pinakes API exist on the main branch today and are unchanged.
+Step    Repository    Delivers    Depends on
+1. One file per message; write-side functions in the registry package    Pinakes    The format and the code the CLI authoring commands call    None
+2. registryPath; message create, version, deprecate and check    CLI    No hand-written registry content    1
+3. Implicit pin on int create; --local; sys update --message; message add prints its replacement and exits    CLI, templates    The tutorial flow in the Walkthrough, and private messages    2 for the tutorial; none for the pin logic itself
+4. Lock file version 2 with imports and drafts; sys check --registry; gate hook rendered by manifests create    CLI, templates    Systems in their own repositories, and XSD payloads with imports    3
+5. int update with template support    CLI, templates    A second message on an existing Component    3
+6. GitLab CI template for content repositories    Pinakes    Content validation for customers on GitLab    None
+7. Atrium follow-ups    Atrium    Boundary rule, unpublished-pin warning, deprecation and all versions shown    4
+Steps 1 to 3 are enough to rewrite the tutorial. Step 4 is what makes the design work outside a mono-repo. If step 1 is delayed, step 2 can ship against today’s one-file-per-group format by editing the group file, at the cost of YAML rewriting that is thrown away later.
+Templates
+• The CI workflow that intropy-templates generates gains a sys check --registry step beside the topology post.
+• Component templates need a way to add a route or publication to an existing Component, for int update.
+• The deploy templates gain the pinakes gate pre-sync hook, filled from the lock file’s pinned versions.
+• --local relies on the templates scaffolding a hand-written contract when a message has no pin. Whether registry-schema-pins-7 still has that path is not verified.
+Documentation
+• Tutorial. Chapter 1 becomes message create and message show, with a full message type, a 2020-12 schema and the required label. The pin appears as an output line of int create in chapters 2 and 3, and the lock file is inspected there. Chapter 4 becomes message version and sys update --message. The registry path is set once at the start.
+• A how-to for separate repositories. The draft-pin flow (content branch, draft pin, content merge request, re-pin, CI check, deploy gate) cannot be shown in a local tutorial and gets its own page.
+• A how-to for a breaking change. create --replaces, publishing both types, and moving subscribers before the removal date. Pinakes’ own docs/changing-contracts.md describes the same path as hand edits and should point at the commands once they exist.
+• CLI reference. A new message page; int gains update and the pin rules; sys gains update and check, which the reference does not cover today.
+The tutorial is rewritten only when steps 1 to 3 exist in a build, and is then run end to end before it is published, as the current version was.
+Open decisions
+Seven questions are not settled by this spec. The first two decide what step 1 and step 2 write to disk and should be answered before they start.
+Decision    Options    This spec assumes
+Where the write-side code lives    In Pinakes’ registry package, beside the format’s validation. Or in the CLI, with Pinakes kept free of anything that writes.    In the registry package. It stretches Pinakes’ stated scope, which today excludes generators.
+Naming of types and schema ids    A convention for how a type is built from its group (fluxia.product.updated), and how the schema id follows from it. The Pinakes fixtures use io.intropy.entrovia.product.export with schema product-export.v1; this spec’s default gives export.v1.    Type as given by the user; schema id derived from the type’s last part, overridable with --schema-id.
+Contract style for private messages    Hand-written C# in Contracts. Or schema-first like shared messages, with the schema stored in the System and not pinned.    Hand-written C#. Schema-first gives one code generation path and makes promotion a file move, but requires a schema for every private message.
+How a subscriber finds the publisher’s topic    Keep passing it by hand. Or have int create --subscribes look it up in Atrium when configured. It cannot come from the registry, which holds no channels.    By hand, with the two values channel and topic in chapter 3 reduced to one. Atrium’s channels warning catches a mismatch after the fact.
+The cost of the XSD rule for migrations    Keep annotation-only compatibility and rely on create --replaces. Or extend Pinakes’ XSD checker with further proven rules.    Keep the rule. BizTalk migrations with partner formats will produce many .v2 messages, so the replace path has to be cheap.
+message create without --schema    Require the flag. Or scaffold a starter schema file and create the message from it.    Require the flag.
+Authoring APIs from the CLI    Pinakes already holds OpenAPI documents under apigroups, with their own backward-compatibility rule. The same create and version flow could exist under an api noun.    Out of scope here.
+</pasted_content id="239b">
+
+---
+
+yes
+
+---
+
+We haven't really released Pinakes yet so we should not keep any code (or tests) for backwards compatability
+
+---
+
+We do not need to use a PR at this stage. Commit on main without adding those files (.DS_Store should probably be in the .gitignore). No co-author. Cut a new release and deploy it
+
+---
+
+try again
+
+---
+
+It is running for Entrovia in /Users/robinhultman/dev/intropy/platform/service-plane/gitops
+
+---
+
+<task-notification>
+<task-id>bowgwhrro</task-id>
+<tool-use-id>REDACTED</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-robinhultman-dev-intropy-integrio-intropy-intropy-cli/566e4a76-6bf8-4bb5-88a1-09d964fd9997/tasks/bowgwhrro.output</output-file>
+<status>failed</status>
+<summary>Background command "Bump the chart, push, and watch the rollout" failed with exit code 1</summary>
+</task-notification>
