@@ -377,6 +377,27 @@ kinds. The assembled kinds:
 
 Validate the result from the host directory with `dotnet run -- check`.
 
+### Check the host's registry pins
+
+`dotnet run -- check` validates the topology, but does not read
+`contracts.lock.json`. `sys check` compares the two, from the host directory:
+
+```bash
+cd order-flow
+intropy sys check
+# ok: 2 registry pin(s) match contracts.lock.json
+```
+
+It builds the host and compares the schema version each message declares with
+the system's pin. It prints one line per disagreement on stderr and exits `1`:
+a pin the lock does not hold, a pinned message declared without its pin, or
+another version. A host that does not build also fails. A pin no declared
+message uses is fine. The registry is never read, and no source file, lock or
+scaffold record changes; the build may restore packages.
+
+After `intropy message add` moves a pin, `intropy sys update` brings the host
+along. It does not repair a declaration edited by hand: correct that in the host.
+
 ### Publish the topology to Atrium
 
 `sys publish` builds the system host, runs its `graph` verb and posts the
@@ -1260,7 +1281,7 @@ These codes are stable and safe to gate scripts and CI on.
 - `0` — success
 - `1` — runtime error
 - `2` — usage error (unknown command, missing required flag, bad argument)
-- `127` — a required external binary is missing from `PATH` (`git`, `kustomize`)
+- `127` — a required external binary is missing from `PATH` (`git`, `kustomize`, or `dotnet` for `sys check`)
 - `130` — interrupted (Ctrl-C)
 
 ## Troubleshooting

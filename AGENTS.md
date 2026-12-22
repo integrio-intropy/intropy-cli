@@ -147,6 +147,13 @@ to git, never trigger a sync:
   stream before writing stdout, writes all interaction and diagnostics to
   stderr, and never changes project, Git, or cluster state.
 
+**Verdict** — read-only like the verbs above, but the exit code is the
+answer, so a Taskfile or CI can gate on it:
+
+- **`check`** compares what a project declares with what it pins, and exits
+  1 when they disagree or when it cannot tell (`sys check`). `status` and
+  `diff` cannot express this: they report, and exit 0 on disagreement.
+
 **Create or change project state** — may write files under the project.
 Manifest creation may push a review branch, never the default branch:
 
@@ -156,7 +163,8 @@ Manifest creation may push a review branch, never the default branch:
   accepts existing identical files but never replaces or deletes a file.
 - **`add`** attaches something that already exists elsewhere to this
   project: a library registration, a registry message's pin
-  (`message add`). Unlike
+  (`message add`; re-running it moves the pin to the registry's current
+  default version). Unlike
   `create`, the content is pulled, not generated.
 - **`update`** reconciles something installed against the ref its source
   now pins: a cached index against the registry. It never changes which

@@ -120,8 +120,57 @@ func TestMessageAddPinsTheDefaultVersion(t *testing.T) {
 	}
 
 	stderr, err = add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches))
-	if err != nil || fetches != 1 || !strings.Contains(stderr, "already pinned by this system @ "+pinV2) {
-		t.Errorf("second add: err=%v fetches=%d stderr=%q, want the pin kept without a fetch", err, fetches, stderr)
+	if err != nil || !strings.Contains(stderr, "is pinned by this system @ "+pinV2) || strings.Contains(stderr, "vendored") {
+		t.Errorf("second add: err=%v stderr=%q, want the current pin kept", err, stderr)
+	}
+}
+
+// ordersExportV3 is ordersExport after the registry released version 3 of
+// the schema and made it the default.
+var ordersExportV3 = strings.NewReplacer(
+	`"2": {"versionid": "2", "isdefault": true`, `"2": {"versionid": "2", "isdefault": false`,
+	`"required": ["id"]}}}}}}}`, `"required": ["id"]}},
+      "3": {"versionid": "3", "isdefault": true, "xid": "/schemagroups/io.example.orders/schemas/order-created.v1/versions/3", "format": "JsonSchema/draft/2020-12", "schema": {"type": "object", "required": ["id", "total"]}}}}}}}`,
+).Replace(ordersExport)
+
+const pinV3 = "/schemagroups/io.example.orders/schemas/order-created.v1/versions/3"
+
+func TestMessageAddRepinsToTheNewDefaultVersion(t *testing.T) {
+	root := workspace(t, true)
+	var stderr bytes.Buffer
+	if err := addMessage(context.Background(), &stderr, "io.example.orders.created", "OrderCreated", root, fakeRegistry(t, nil), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if err := addMessage(context.Background(), &stderr, "io.example.orders.created", "", root, fakeReader{doc: ordersExportV3}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	lock, _ := contracts.Load(filepath.Join(root, "Contracts"))
+	e, _ := lock.Entry("io.example.orders.created")
+	if e.SchemaVersion != pinV3 || e.Contract != "OrderCreated" {
+		t.Fatalf("lock entry = %+v, want version 3 with the contract kept", e)
+	}
+	doc, _ := os.ReadFile(filepath.Join(root, "Contracts", filepath.FromSlash(e.File)))
+	if !strings.Contains(string(doc), `"total"`) {
+		t.Errorf("vendored %q, want version 3", doc)
+	}
+	for _, want := range []string{"re-pinned io.example.orders.created @ " + pinV3 + " (was " + pinV2 + ")", "intropy sys update"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr missing %q:\n%s", want, stderr.String())
+		}
+	}
+}
+
+func TestMessageAddRefusesToRenameAPinsContract(t *testing.T) {
+	root := workspace(t, true)
+	if _, err := add(t, root, "io.example.orders.created", fakeRegistry(t, nil)); err != nil {
+		t.Fatal(err)
+	}
+	fetches := 0
+	var stderr bytes.Buffer
+	err := addMessage(context.Background(), &stderr, "io.example.orders.created", "OrderCreated", root, fakeRegistry(t, &fetches), time.Now())
+	if err == nil || !strings.Contains(err.Error(), "conflicts with the pin's contract IoExampleOrdersCreated") || fetches != 0 {
+		t.Errorf("err=%v fetches=%d, want a refusal before reading the registry", err, fetches)
 	}
 }
 

@@ -2,6 +2,7 @@ package topology
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 )
 
@@ -45,6 +46,20 @@ func (t *Topology) Messages() []Message {
 		out = append(out, g.Messages...)
 	}
 	return out
+}
+
+// DecodeMessages is Messages for a caller that gives a verdict: a group it
+// cannot decode is an error, because skipping it would hide its messages.
+func (t *Topology) DecodeMessages() ([]Message, error) {
+	var out []Message
+	for i, raw := range t.MessageGroups {
+		var g messageGroup
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return nil, fmt.Errorf("messagegroups[%d]: %w", i, err)
+		}
+		out = append(out, g.Messages...)
+	}
+	return out, nil
 }
 
 // Message returns the declared message named name, if there is one.

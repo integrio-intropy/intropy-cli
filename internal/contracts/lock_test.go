@@ -29,9 +29,9 @@ func TestLoadWithoutALockPinsNothing(t *testing.T) {
 
 func TestVendorWritesTheDocumentAndTheEntry(t *testing.T) {
 	dir := t.TempDir()
-	e, added, err := Vendor(dir, pin("io.example.product.export"))
-	if err != nil || !added {
-		t.Fatalf("added=%v err=%v", added, err)
+	e, outcome, err := Vendor(dir, pin("io.example.product.export"))
+	if err != nil || outcome != Added {
+		t.Fatalf("outcome=%v err=%v", outcome, err)
 	}
 	if e.File != "schemas/io.example.product.export/product-export.v1.schema.json" {
 		t.Errorf("file = %q", e.File)
@@ -49,18 +49,74 @@ func TestVendorWritesTheDocumentAndTheEntry(t *testing.T) {
 	}
 }
 
-func TestVendorNeverMovesAnExistingPin(t *testing.T) {
+func TestVendorKeepsAPinThatAlreadyMatches(t *testing.T) {
 	dir := t.TempDir()
 	first, _, _ := Vendor(dir, pin("io.example.product.export"))
+	lockFile := filepath.Join(dir, LockFileName)
+	before, _ := os.Stat(lockFile)
+	got, outcome, err := Vendor(dir, pin("io.example.product.export"))
+	if err != nil || outcome != Kept || got != first {
+		t.Fatalf("outcome=%v err=%v got=%+v, want the pin kept", outcome, err, got)
+	}
+	if after, _ := os.Stat(lockFile); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the lock was rewritten for a pin that did not change")
+	}
+}
+
+func TestVendorMovesAnExistingPin(t *testing.T) {
+	dir := t.TempDir()
+	Vendor(dir, pin("io.example.product.export"))
+	Vendor(dir, pin("io.example.other"))
 	moved := pin("io.example.product.export")
 	moved.SchemaVersion = "/schemagroups/io.example.product/schemas/product-export.v1/versions/3"
 	moved.Document = []byte("{}")
-	got, added, err := Vendor(dir, moved)
-	if err != nil || added || got != first {
-		t.Fatalf("added=%v err=%v got=%+v, want the first pin kept", added, err, got)
+	got, outcome, err := Vendor(dir, moved)
+	if err != nil || outcome != Moved || got.SchemaVersion != moved.SchemaVersion {
+		t.Fatalf("outcome=%v err=%v got=%+v, want the pin moved", outcome, err, got)
 	}
-	if doc, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(first.File))); string(doc) == "{}" {
-		t.Error("the vendored document was overwritten")
+	if doc, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(got.File))); string(doc) != "{}" {
+		t.Errorf("vendored %q, want the new document", doc)
+	}
+	l, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := l.Entry("io.example.product.export"); e != got || len(l.Messages) != 2 {
+		t.Errorf("lock = %+v, want the one entry replaced", l.Messages)
+	}
+}
+
+func TestVendorHealsAnEditedDocument(t *testing.T) {
+	dir := t.TempDir()
+	first, _, _ := Vendor(dir, pin("io.example.product.export"))
+	file := filepath.Join(dir, filepath.FromSlash(first.File))
+	if err := os.WriteFile(file, []byte("edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, outcome, err := Vendor(dir, pin("io.example.product.export")); err != nil || outcome != Moved {
+		t.Fatalf("outcome=%v err=%v, want the document re-vendored", outcome, err)
+	}
+	if doc, _ := os.ReadFile(file); string(doc) != string(pin("").Document) {
+		t.Errorf("vendored %q", doc)
+	}
+}
+
+func TestVendorRemovesADocumentLeftAtAnOldPath(t *testing.T) {
+	dir := t.TempDir()
+	first, _, _ := Vendor(dir, pin("io.example.product.export"))
+	moved := pin("io.example.product.export")
+	moved.SchemaID = "product-export.v2"
+	moved.Schema = "/schemagroups/io.example.product/schemas/product-export.v2"
+	moved.SchemaVersion = moved.Schema + "/versions/1"
+	got, _, err := Vendor(dir, moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(first.File))); !os.IsNotExist(err) {
+		t.Errorf("%s is still there: %v", first.File, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(got.File))); err != nil {
+		t.Error(err)
 	}
 }
 

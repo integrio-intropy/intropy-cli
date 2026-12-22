@@ -75,6 +75,7 @@ func TestHelpTextCommandVerbsAreDocumented(t *testing.T) {
 	// use an existing verb or to document the new one in AGENTS.md first.
 	documentedVerbs := map[string]bool{
 		"list": true, "show": true, "status": true, "diff": true, "inspect": true, "render": true,
+		"check":  true,
 		"create": true, "add": true, "update": true, "init": true,
 		"publish": true, "pin": true, "promote": true, "sync": true, "use": true,
 	}

@@ -359,28 +359,34 @@ func planUpdate(opts UpdateOptions) (*updatePlan, error) {
 // record lacks is not one: its component is an orphan or refreshed, and
 // brings it in.
 func repinnedMessages(values map[string]any, messages []Message) []string {
+	stored := recordedSchemas(values)
+	var out []string
+	for _, m := range messages {
+		schema, declared := stored[m.Name]
+		switch {
+		case m.Schema == "":
+		case declared && schema != m.Schema:
+			out = append(out, m.Name)
+		case !declared && m.Publisher == "":
+			out = append(out, m.Name)
+		}
+	}
+	return out
+}
+
+// recordedSchemas maps each message a host's record declares to the schema
+// version it was rendered with, "" for a message without a pin.
+func recordedSchemas(values map[string]any) map[string]string {
 	stored := map[string]string{}
-	declared := map[string]bool{}
 	list, _ := values["messages"].([]any)
 	for _, msg := range list {
 		if m, ok := msg.(map[string]any); ok {
 			name, _ := m[template.KeyName].(string)
 			schema, _ := m[template.KeySchema].(string)
-			declared[name] = true
 			stored[name] = schema
 		}
 	}
-	var out []string
-	for _, m := range messages {
-		switch {
-		case m.Schema == "":
-		case declared[m.Name] && stored[m.Name] != m.Schema:
-			out = append(out, m.Name)
-		case !declared[m.Name] && m.Publisher == "":
-			out = append(out, m.Name)
-		}
-	}
-	return out
+	return stored
 }
 
 // assembledMessage is the assembled message by name.

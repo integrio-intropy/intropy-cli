@@ -43,8 +43,12 @@ vocabulary — message — replaces both. -->
   loader subscribes).
 - An internal subscription whose message no component publishes is an
   assembly error, not a rendered half-wired system.
-- `dataschemaurl` pins the schema's default version at subscribe time;
-  re-pinning is a future re-resolve flow.
+- `dataschemaurl` pins the schema's default version at subscribe time.
+  Re-running `intropy message add <message>` re-pins a registry message to
+  its current default version (keeping the payload type), and
+  `intropy sys update` then moves the host's declaration onto the new pin.
+  `intropy sys check`, run from the host directory, fails while the two
+  disagree.
 
 # Examples
 

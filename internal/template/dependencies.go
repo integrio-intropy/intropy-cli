@@ -189,9 +189,10 @@ func fillDependency(dep DependencySpec, depDir string, sets map[string]any, dc *
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)
 	}
 	// Without a baseline or Force, an update render writes only what is
-	// absent: a differing file is a conflict, and a conflict is never written.
+	// absent: a differing file is a conflict, which SkipConflicts leaves as it
+	// is while the absent files still land.
 	outcomes, err := RenderUpdate(filepath.Join(depRoot, templateSkeletonDir), depDir, values, depTmpl.Spec.Files,
-		RenderUpdateOptions{})
+		RenderUpdateOptions{SkipConflicts: true})
 	if err != nil {
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)
 	}
