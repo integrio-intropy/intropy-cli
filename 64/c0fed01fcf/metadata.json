@@ -3,7 +3,7 @@
   "checkpoint_id": "64c0fed01fcf",
   "strategy": "manual-commit",
   "branch": "feat/registry-contracts",
-  "checkpoints_count": 14,
+  "checkpoints_count": 79,
   "files_touched": [
     "AGENTS.md",
     "README.md",
@@ -33,6 +33,13 @@
       "compact_transcript": "/64/c0fed01fcf/1/transcript.jsonl",
       "content_hash": "/64/c0fed01fcf/1/content_hash.txt",
       "prompt": "/64/c0fed01fcf/1/prompt.txt"
+    },
+    {
+      "metadata": "/64/c0fed01fcf/2/metadata.json",
+      "transcript": "/64/c0fed01fcf/2/full.jsonl",
+      "compact_transcript": "/64/c0fed01fcf/2/transcript.jsonl",
+      "content_hash": "/64/c0fed01fcf/2/content_hash.txt",
+      "prompt": "/64/c0fed01fcf/2/prompt.txt"
     }
   ],
   "token_usage": {
