@@ -1,27 +1,62 @@
 package main
 
 import (
+	"context"
 	"sort"
 
+	"github.com/integrio-intropy/intropy-cli/internal/authoring"
 	"github.com/integrio-intropy/intropy-cli/internal/config"
 	"github.com/integrio-intropy/intropy-cli/internal/template"
 	"github.com/integrio-intropy/intropy-cli/internal/xregistry"
 	"github.com/spf13/cobra"
 )
 
-// messageCmd groups the message surface: discovery over the read-only
-// xRegistry and the workspace's scaffold records, and `message add`, the
-// one command that pins a registry message in a system.
+// messageCmd groups the message surface: authoring in a working tree of the
+// registry's content, discovery over the registry and the workspace's
+// scaffold records, and `message add`, which pins a registry message in a
+// system.
 var messageCmd = &cobra.Command{
 	Use:   "message",
-	Short: "Discover messages and pin registry messages",
-	Long: "Discover and pin messages. 'message list' merges the read-only xRegistry with the messages the workspace's scaffold records declare through scalar publishes values; " +
-		"'message show <ref>' prints one message's definition; 'message add <message>' pins a registry message in a system. Reading the registry requires registryUrl to be configured — there is no default",
+	Short: "Define, discover and pin messages",
+	Long: "Define, discover and pin messages. 'message create', 'version' and 'deprecate' write to a working tree of the registry's content (--registry-path or registryPath) and 'message check' verifies it; none of them commits or publishes. " +
+		"'message list' and 'message show' read the registry and the messages the workspace's scaffold records declare; 'message add' pins a registry message in a system. " +
+		"The registry at --registry-url or registryUrl is what is read, and what applies its rules to a change; it stores none of what the authoring commands send.",
 }
 
-// resolveRegistryURL layers the --registry-url flag over the config, the
-// same precedence every other setting uses.
-func resolveRegistryURL(flagURL string) (string, error) {
+// registryReader picks what a message command reads: the registry, or with
+// --registry-path the content in a folder as the registry would serve it.
+// That takes the registry too: it is what builds content. A configured
+// registryPath is not read by itself, so unpublished edits never pass for the
+// registry's contracts.
+func registryReader(flagPath, flagURL string) (xregistry.Reader, error) {
+	url, err := registryURL(flagURL)
+	if err != nil {
+		return nil, err
+	}
+	if flagPath == "" {
+		return newXRegistryClient(url)
+	}
+	client, err := newAuthoringClient(url)
+	if err != nil {
+		return nil, err
+	}
+	return xregistry.NewDocument(flagPath, func(ctx context.Context) ([]byte, error) {
+		files, err := authoring.Read(flagPath)
+		if err != nil {
+			return nil, err
+		}
+		result, err := client.Do(ctx, authoring.Request{Operation: authoring.OpExport, Files: files})
+		if err != nil {
+			return nil, err
+		}
+		return result.Export, nil
+	}), nil
+}
+
+// registryURL layers the --registry-url flag over the config. An unconfigured
+// registry is a usage error naming every way to set it; there is no guessed
+// default.
+func registryURL(flagURL string) (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err
@@ -33,29 +68,12 @@ func resolveRegistryURL(flagURL string) (string, error) {
 	return url, nil
 }
 
-// registryReader picks where a message command reads the registry: the
-// export file --from names, else the registry at the resolved
-// --registry-url. An unconfigured registry is a usage error naming every
-// way to set it; there is no guessed default.
-func registryReader(from, flagURL string) (xregistry.Reader, error) {
-	if from != "" {
-		if flagURL != "" {
-			return nil, newUsageErrorf("cannot combine --from with --registry-url (one registry source)")
-		}
-		return xregistry.NewFile(from), nil
-	}
-	url, err := resolveRegistryURL(flagURL)
-	if err != nil {
-		return nil, err
-	}
-	return newXRegistryClient(url)
-}
-
-// flagUsageFrom is the --from flag every message command shares.
-const flagUsageFrom = "registry export file to read instead of a registry (the export.json a registry build writes)"
-
 func newXRegistryClient(url string) (*xregistry.Client, error) {
 	return xregistry.New(url, xregistry.WithUserAgent(userAgent()))
+}
+
+func newAuthoringClient(url string) (*authoring.Client, error) {
+	return authoring.New(url, userAgent())
 }
 
 // workspaceMessages indexes the publishes declarations under dir. Scan and

@@ -153,6 +153,15 @@ intropy
 ├── sys                    Manage integration systems
 │   ├── create                 Assemble scaffolded integrations into a system host
 │   └── publish                Publish the system's topology to Atrium
+├── message                Define, discover and pin messages
+│   ├── init <registry-id>     Start a registry in an empty content folder
+│   ├── create <message>       Define a message and version 1 of its schema
+│   ├── version <message>      Add the next version of a message's schema
+│   ├── deprecate <message>    Deprecate a message or one version of its schema
+│   ├── check                  Check the registry's content folder
+│   ├── list [dir]             List messages from the registry and this workspace
+│   ├── show <message>         Show one message's definition
+│   └── add <message>          Pin a registry message in a system
 ├── manifests              Inspect, render, and create Kubernetes manifests
 │   ├── inspect                Inspect the deployment model derived from a system topology
 │   ├── render                 Render a system's manifests as YAML
@@ -427,6 +436,57 @@ machine.
 The URL comes from `--atrium-url`, `INTROPY_ATRIUM_URL`, or `atriumUrl` in the
 active context or the config file. The token is read only from
 `INTROPY_ATRIUM_TOKEN`; there is no config key for it.
+
+## Messages (`intropy message`)
+
+A message registry's content is a folder of files in git: one file per
+message and one per schema version. The commands below write to a working
+tree of it, and publishing is a commit, a review and a merge.
+
+```sh
+export INTROPY_REGISTRY_PATH=./registry
+export INTROPY_REGISTRY_URL=https://registry.example.com
+
+intropy message init acme --base-url https://registry.example.com
+intropy message create com.acme.order.placed --group com.acme.order --schema order.json
+intropy message version com.acme.order.placed --schema order-2.json
+intropy message check
+```
+
+The registry applies its own rules to every change: the CLI sends it the
+content folder with the change, and writes the files it answers with. The
+registry stores and publishes nothing of what it is sent. When it refuses,
+for example because a required label is missing, nothing is written.
+
+This takes a running Pinakes registry with authoring turned on
+(`authoring.enabled` in its chart). Only `message init` works without one,
+since a registry needs a `registry.yaml` before it can start.
+
+A schema version must be forward compatible: a subscriber on the older
+version accepts every event the new one allows. A breaking change is a new
+message, which deprecates the old one:
+
+```sh
+intropy message create com.acme.order.placed.v2 --group com.acme.order \
+  --schema order-breaking.json \
+  --replaces com.acme.order.placed --removal 2027-06-01
+```
+
+`message deprecate <message>` deprecates a message without a successor, and
+`message deprecate <message>@<version>` one version of its schema.
+
+`message check` has the registry check the content, and compares the
+published versions with the merge base of the main branch, exiting 1 when
+either is wrong. Name another branch with `--base`.
+
+### Where the registry is read
+
+`message list`, `message show` and `message add` read the registry at
+`--registry-url` or the configured `registryUrl`. To see messages that are
+not published yet, add `--registry-path <folder>`: the registry then answers
+as if it served that folder. A configured `registryPath` is only written to,
+so unpublished edits never pass for published messages. See
+[Configuration](#configuration).
 
 ## Kubernetes manifests (`intropy manifests`)
 
@@ -874,6 +934,20 @@ or `INTROPY_TEMPLATE_REPO`, on `int create`, `sys create`, `template list`,
 `template show`, and the `manifests` commands. Unset, the official library at
 `integrio-intropy/intropy-templates` is used.
 
+Two settings locate the message registry:
+
+```yaml
+registryUrl: https://registry.example.com
+registryPath: ../../dev/acme/integrations/registry
+```
+
+`registryUrl` is the registry that is read and that checks changes; override it with `--registry-url`
+or `INTROPY_REGISTRY_URL`. `registryPath` is a working tree of its content,
+the folder that holds `registry.yaml`, where `message create` and its
+siblings write; override it with `--registry-path` or
+`INTROPY_REGISTRY_PATH`. A relative path in the file is relative to the
+file's folder; in the flag and the environment, to the working directory.
+
 #### Customer contexts
 
 Working across several customers means the settings above change together.
@@ -1256,6 +1330,9 @@ cmd/intropy/          Cobra command wiring (one file per command)
 
 internal/template/    Template download, validation, describe, render
 internal/system/      System-host assembly and C# code generation
+
+internal/authoring/   Client for the message registry's authoring endpoint
+internal/xregistry/   Reader for the message registry's export document
 
 internal/config/      Per-user configuration (~/.config/intropy/config.yaml)
 internal/command/     Runner seam over exec.CommandContext

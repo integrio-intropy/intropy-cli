@@ -18,9 +18,9 @@ import (
 )
 
 type messageAddFlags struct {
-	registryURL string
-	from        string
-	contract    string
+	registryURL  string
+	registryPath string
+	contract     string
 }
 
 var messageAddOpts messageAddFlags
@@ -33,7 +33,7 @@ var messageAddCmd = &cobra.Command{
 		"Without a contracts project yet, both go into Contracts/, and the first 'int create' scaffolds the project around them. " +
 		"A message the system already pins is re-pinned: its pin moves to the message's current default version and the schema document is vendored again; a pin already on that version is kept. Run 'intropy sys update' afterwards so the host declares the new version. " +
 		"The pin names the payload type the components use: --contract, else the PascalCase of the message. A re-pin keeps the pin's payload type. " +
-		"The contract comes from --from, a registry export file, else from the registry at --registry-url or registryUrl.",
+		"The contract comes from the registry at --registry-url or registryUrl, or with --registry-path from the content in a folder, as that registry would serve it.",
 	Args: usageArgs(cobra.RangeArgs(1, 2)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dir := "."
@@ -51,7 +51,7 @@ var messageAddCmd = &cobra.Command{
 		if c := messageAddOpts.contract; c != "" && !contractName.MatchString(c) {
 			return newUsageErrorf("invalid --contract %q (a type name: a letter, then letters or digits)", c)
 		}
-		reader, err := registryReader(messageAddOpts.from, messageAddOpts.registryURL)
+		reader, err := registryReader(messageAddOpts.registryPath, messageAddOpts.registryURL)
 		if err != nil {
 			return err
 		}
@@ -156,8 +156,8 @@ func unlistedMessageError(message, source string, similar []string) error {
 func init() {
 	f := messageAddCmd.Flags()
 	f.StringVar(&messageAddOpts.registryURL, "registry-url", "", flagUsageRegistryURL)
-	f.StringVar(&messageAddOpts.from, "from", "", flagUsageFrom)
+	f.StringVar(&messageAddOpts.registryPath, "registry-path", "", flagUsageReadRegistryPath)
 	f.StringVar(&messageAddOpts.contract, "contract", "", "payload type name for the pin (default: the PascalCase of the message)")
-	_ = messageAddCmd.MarkFlagFilename("from", "json")
+	_ = messageAddCmd.MarkFlagDirname("registry-path")
 	messageCmd.AddCommand(messageAddCmd)
 }

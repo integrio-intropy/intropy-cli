@@ -82,10 +82,8 @@ func withRegistryURL(t *testing.T, url string) {
 
 func runMessage(t *testing.T, args ...string) (stdout, stderr *bytes.Buffer) {
 	t.Helper()
-	stdout, stderr = &bytes.Buffer{}, &bytes.Buffer{}
-	resetRootIO(t, stdout, stderr)
-	rootCmd.SetArgs(append([]string{"message"}, args...))
-	if err := rootCmd.Execute(); err != nil {
+	stdout, stderr, err := tryMessage(t, args...)
+	if err != nil {
 		t.Fatalf("execute message %v: %v", args, err)
 	}
 	return
@@ -314,11 +312,7 @@ func TestMessageShowJSONOutput(t *testing.T) {
 }
 
 func TestMessageShowNamesTheSystemsPin(t *testing.T) {
-	t.Cleanup(func() { messageShowOpts.from = "" })
-	export := filepath.Join(t.TempDir(), "export.json")
-	if err := os.WriteFile(export, []byte(ordersExport), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	content := ordersContent(t)
 	root := workspace(t, true)
 	if _, _, err := contracts.Vendor(filepath.Join(root, "Contracts"), contracts.Pin{
 		Message:       "io.example.orders.created",
@@ -333,7 +327,7 @@ func TestMessageShowNamesTheSystemsPin(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	stdout, _ := runMessage(t, "show", "io.example.orders.created", "--from", export, "--output", "plain")
+	stdout, _ := runMessage(t, "show", "io.example.orders.created", "--registry-path", content, "--output", "plain")
 	for _, want := range []string{"pinned:    /schemagroups/io.example.orders/schemas/order.v1/versions/1", "contract:  OrderCreated"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("show output missing %q:\n%s", want, stdout.String())
@@ -361,23 +355,5 @@ func TestMessageShowReadsThePublishersPinFromTheWorkspaceRoot(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("show output missing %q:\n%s", want, stdout.String())
 		}
-	}
-}
-
-func TestMessageCommandsReadAnExportFile(t *testing.T) {
-	t.Cleanup(func() { messageShowOpts.from, messageListOpts.from = "", "" })
-	path := filepath.Join(t.TempDir(), "export.json")
-	if err := os.WriteFile(path, []byte(ordersExport), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(t.TempDir())
-
-	stdout, _ := runMessage(t, "list", "--from", path, "--output", "plain")
-	if !strings.Contains(stdout.String(), "io.example.orders.created") {
-		t.Errorf("list output:\n%s", stdout.String())
-	}
-	stdout, _ = runMessage(t, "show", "io.example.orders.created", "--from", path, "--output", "plain")
-	if !strings.Contains(stdout.String(), "group:     io.example.orders") || strings.Contains(stdout.String(), "dataschemaurl:") {
-		t.Errorf("show output, want the group and no URL for a file:\n%s", stdout.String())
 	}
 }

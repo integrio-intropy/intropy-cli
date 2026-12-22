@@ -2,6 +2,7 @@ package xregistry
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,8 +15,7 @@ import (
 // readers serves testdata/export.json through every Reader.
 func readers(t *testing.T) map[string]Reader {
 	t.Helper()
-	path := filepath.Join("testdata", "export.json")
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join("testdata", "export.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func readers(t *testing.T) map[string]Reader {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return map[string]Reader{"client": client, "file": NewFile(path)}
+	return map[string]Reader{"client": client, "document": NewDocument("content", func(context.Context) ([]byte, error) { return data, nil })}
 }
 
 func TestReadersReturnTheSameDocument(t *testing.T) {
@@ -43,8 +43,8 @@ func TestReadersReturnTheSameDocument(t *testing.T) {
 		}
 		docs[name] = doc
 	}
-	if !reflect.DeepEqual(docs["client"], docs["file"]) {
-		t.Error("the client and the file read different documents")
+	if !reflect.DeepEqual(docs["client"], docs["document"]) {
+		t.Error("the client and the document reader read different documents")
 	}
 }
 
@@ -71,22 +71,18 @@ func TestReaderSourcesAndURLs(t *testing.T) {
 	if client.Source() != "https://registry.example" || client.URL("/schemagroups/g") != "https://registry.example/schemagroups/g" {
 		t.Errorf("client: source %q url %q", client.Source(), client.URL("/schemagroups/g"))
 	}
-	f := NewFile("export.json")
-	if f.Source() != "export.json" || f.URL("/schemagroups/g") != "" {
-		t.Errorf("file: source %q url %q", f.Source(), f.URL("/schemagroups/g"))
+	f := NewDocument("content", nil)
+	if f.Source() != "content" || f.URL("/schemagroups/g") != "" {
+		t.Errorf("document: source %q url %q", f.Source(), f.URL("/schemagroups/g"))
 	}
 }
 
-func TestFileReportsAMissingOrBrokenExport(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := NewFile(filepath.Join(dir, "absent.json")).Export(context.Background()); err == nil {
-		t.Error("missing file: no error")
+func TestDocumentReportsWhatItCannotRead(t *testing.T) {
+	gone := errors.New("gone")
+	if _, err := NewDocument("content", func(context.Context) ([]byte, error) { return nil, gone }).Export(context.Background()); !errors.Is(err, gone) {
+		t.Errorf("err = %v, want the load's own", err)
 	}
-	broken := filepath.Join(dir, "broken.json")
-	if err := os.WriteFile(broken, []byte("{"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := NewFile(broken).Export(context.Background()); err == nil || !strings.Contains(err.Error(), broken) {
-		t.Errorf("broken file: err = %v, want it named", err)
+	if _, err := NewDocument("content", func(context.Context) ([]byte, error) { return []byte("{"), nil }).Export(context.Background()); err == nil || !strings.Contains(err.Error(), "content") {
+		t.Errorf("broken document: err = %v, want the source named", err)
 	}
 }

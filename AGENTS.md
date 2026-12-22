@@ -151,16 +151,26 @@ to git, never trigger a sync:
 answer, so a Taskfile or CI can gate on it:
 
 - **`check`** compares what a project declares with what it pins, and exits
-  1 when they disagree or when it cannot tell (`sys check`). `status` and
+  1 when they disagree or when it cannot tell (`sys check`). `message check`
+  verifies registry content the same way: the registry accepts it, and its
+  published versions have not changed. `status` and
   `diff` cannot express this: they report, and exit 0 on disagreement.
 
 **Create or change project state** — may write files under the project.
 Manifest creation may push a review branch, never the default branch:
 
 - **`create`** makes something new from a template or from scaffolded
-  parts: an integration, a system host, a release manifest to publish, or
-  missing Kubernetes manifests on a GitOps review branch. Manifest creation
-  accepts existing identical files but never replaces or deletes a file.
+  parts: an integration, a system host, a release manifest to publish,
+  missing Kubernetes manifests on a GitOps review branch, or a message in a
+  registry's content folder. Manifest creation accepts existing identical
+  files but never replaces or deletes a file.
+- **`init`** starts the empty container that `create` fills: a registry's
+  content folder (`message init`).
+- **`version`** adds the next immutable version of something already defined
+  (`message version`). It never edits an earlier version. The top-level
+  `intropy version` prints build information and is not this verb.
+- **`deprecate`** marks something published as not to be used any more, and
+  names what to use instead (`message deprecate`). It deletes nothing.
 - **`add`** attaches something that already exists elsewhere to this
   project: a library registration, a registry message's pin
   (`message add`; re-running it moves the pin to the registry's current
@@ -169,6 +179,7 @@ Manifest creation may push a review branch, never the default branch:
 - **`update`** reconciles something installed against the ref its source
   now pins: a cached index against the registry. It never changes which
   ref is pinned — that is the publisher's job.
+
 **Move or publish** — change what runs somewhere or what others can pull:
 
 - **`publish`** pushes an immutable artifact somewhere others read it: a

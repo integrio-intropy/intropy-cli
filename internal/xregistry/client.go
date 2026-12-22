@@ -1,6 +1,6 @@
 // Package xregistry reads an Intropy xRegistry: a Reader returns the
 // registry's export document, from the running service (Client, over
-// GET /export) or from the file a registry build writes (File), and the
+// GET /export) or from content not served yet (Document), and the
 // in-memory helpers find one message or schema in that document. Callers
 // take a Reader, so they never depend on where the content is read from.
 //

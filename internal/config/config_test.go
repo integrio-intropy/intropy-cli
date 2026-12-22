@@ -675,3 +675,58 @@ func TestRequireAtriumURLNamesEverySource(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveRegistryPathPrecedence(t *testing.T) {
+	cfg := Config{RegistryPath: "/file", CurrentContext: "acme", Contexts: map[string]Context{"acme": {RegistryPath: "/context"}}}
+	t.Setenv(EnvRegistryPath, "")
+	if got := (Config{RegistryPath: "/file"}).Resolve(Flags{}).RegistryPath; got != "/file" {
+		t.Errorf("RegistryPath = %q, want the file value", got)
+	}
+	if got := cfg.Resolve(Flags{}).RegistryPath; got != "/context" {
+		t.Errorf("RegistryPath = %q, want the context value", got)
+	}
+	t.Setenv(EnvRegistryPath, "env")
+	if got := cfg.Resolve(Flags{}).RegistryPath; got != "env" {
+		t.Errorf("RegistryPath = %q, want the env value as written", got)
+	}
+	if got := cfg.Resolve(Flags{RegistryPath: "flag"}).RegistryPath; got != "flag" {
+		t.Errorf("RegistryPath = %q, want the flag value as written", got)
+	}
+}
+
+// The command runs from any directory, so a relative path in the file can
+// only mean relative to the file.
+func TestLoadResolvesRegistryPathAgainstTheFile(t *testing.T) {
+	path := withConfigDir(t)
+	writeConfig(t, path, "registryPath: content/registry\ncontexts:\n  acme:\n    registryPath: ../acme\n  abs:\n    registryPath: /srv/registry\n  none: {}\n")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	for what, c := range map[string][2]string{
+		"top level": {cfg.RegistryPath, filepath.Join(dir, "content", "registry")},
+		"acme":      {cfg.Contexts["acme"].RegistryPath, filepath.Join(filepath.Dir(dir), "acme")},
+		"abs":       {cfg.Contexts["abs"].RegistryPath, "/srv/registry"},
+		"none":      {cfg.Contexts["none"].RegistryPath, ""},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%s: RegistryPath = %q, want %q", what, c[0], c[1])
+		}
+	}
+}
+
+func TestRequireRegistryPath(t *testing.T) {
+	if got, err := (Config{RegistryPath: "content"}).RequireRegistryPath(); err != nil || got != "content" {
+		t.Errorf("RequireRegistryPath() = %q, %v", got, err)
+	}
+	_, err := Config{}.RequireRegistryPath()
+	if err == nil {
+		t.Fatal("RequireRegistryPath() with no value should fail")
+	}
+	for _, want := range []string{"--registry-path", EnvRegistryPath, "registryPath"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+}

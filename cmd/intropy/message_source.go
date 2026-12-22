@@ -47,23 +47,7 @@ func registryMessages(ctx context.Context, reader xregistry.Reader, group string
 			if def == nil {
 				continue
 			}
-			e := MessageEntry{
-				Message:  m.ID,
-				Source:   messageSourceRegistry,
-				Group:    gid,
-				Type:     envelopeType(def),
-				Envelope: def.Envelope,
-				Channels: producerChannels(doc, gid),
-			}
-			if def.DataSchemaXID != "" {
-				e.DataSchema = def.DataSchemaXID
-				e.DataSchemaName = schemaName(def.DataSchemaXID)
-				if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-					e.DataSchemaURL = reader.URL(xid)
-				}
-			}
-			e.EnvelopeMeta = envelopeMetadata(def)
-			out = append(out, e)
+			out = append(out, registryEntry(doc, reader, gid, m.ID, def))
 		}
 	}
 	return out, nil
@@ -84,23 +68,40 @@ func registryMessage(ctx context.Context, reader xregistry.Reader, ref string) (
 	if def == nil {
 		return nil, fmt.Errorf("message %q in group %s carries no definition attributes", ref, group.ID)
 	}
-	e := &MessageEntry{
-		Message:  msg.ID,
-		Source:   messageSourceRegistry,
-		Group:    group.ID,
-		Type:     envelopeType(def),
-		Envelope: def.Envelope,
-		Channels: producerChannels(doc, group.ID),
+	e := registryEntry(doc, reader, group.ID, msg.ID, def)
+	return &e, nil
+}
+
+// registryEntry is one registry message in the shared shape.
+func registryEntry(doc *xregistry.Export, reader xregistry.Reader, gid, mid string, def *xregistry.MessageVersion) MessageEntry {
+	e := MessageEntry{
+		Message:      mid,
+		Source:       messageSourceRegistry,
+		Registry:     reader.Source(),
+		Group:        gid,
+		Description:  def.Description,
+		Type:         envelopeType(def),
+		Labels:       def.Labels,
+		Envelope:     def.Envelope,
+		Channels:     producerChannels(doc, gid),
+		Format:       def.DataSchemaFormat,
+		Deprecated:   def.Deprecated,
+		EnvelopeMeta: envelopeMetadata(def),
 	}
 	if def.DataSchemaXID != "" {
 		e.DataSchema = def.DataSchemaXID
 		e.DataSchemaName = schemaName(def.DataSchemaXID)
-		if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-			e.DataSchemaURL = reader.URL(xid)
+		if v, err := xregistry.DefaultSchemaVersion(doc, def.DataSchemaXID); err == nil {
+			e.DataSchemaURL = reader.URL(v.XID)
+			if v.Format != "" {
+				e.Format = v.Format
+			}
+		}
+		for _, v := range xregistry.SchemaVersions(doc, def.DataSchemaXID) {
+			e.Versions = append(e.Versions, schemaVersionEntry{Version: v.VersionID, Default: v.IsDefault, Deprecated: v.Deprecated})
 		}
 	}
-	e.EnvelopeMeta = envelopeMetadata(def)
-	return e, nil
+	return e
 }
 
 func sortedMessageIDs(g xregistry.MessageGroup) []string {

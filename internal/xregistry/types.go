@@ -51,6 +51,8 @@ type MessageVersion struct {
 	VersionID        string                 `json:"versionid"`
 	IsDefault        bool                   `json:"isdefault"`
 	Envelope         string                 `json:"envelope,omitempty"`
+	Description      string                 `json:"description,omitempty"`
+	Labels           map[string]string      `json:"labels,omitempty"`
 	EnvelopeMetadata map[string]CEAttribute `json:"envelopemetadata,omitempty"`
 	DataSchemaFormat string                 `json:"dataschemaformat,omitempty"`
 	DataSchemaXID    string                 `json:"dataschemaxid,omitempty"`

@@ -210,20 +210,14 @@ func TestMessageAddNamesTheNearestMessages(t *testing.T) {
 	}
 }
 
-func TestMessageAddReadsAnExportFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "export.json")
-	if err := os.WriteFile(path, []byte(ordersExport), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	load, err := registryReader(path, "")
+func TestMessageAddReadsAContentFolder(t *testing.T) {
+	content := ordersContent(t)
+	reader, err := registryReader(content, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := add(t, workspace(t, true), "io.example.orders.created", load); err != nil {
+	if _, err := add(t, workspace(t, true), "io.example.orders.created", reader); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := registryReader(path, "https://registry.example"); err == nil {
-		t.Error("--from with --registry-url must be refused")
 	}
 }
 

@@ -3,18 +3,22 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/integrio-intropy/intropy-cli/internal/contracts"
+	"github.com/integrio-intropy/intropy-cli/internal/xregistry"
 	"github.com/spf13/cobra"
 )
 
 type messageShowFlags struct {
-	output      string
-	registryURL string
-	from        string
+	output       string
+	registryURL  string
+	registryPath string
 }
 
 var messageShowOpts messageShowFlags
@@ -23,8 +27,8 @@ var messageShowCmd = &cobra.Command{
 	Use:   "show <ref> [dir]",
 	Short: "Show one message's definition",
 	Long: "Show one message's definition by reference — the bare message id or a /messagegroups/<gid>/messages/<mid> xid. " +
-		"A workspace publish (a scalar publishes value in a scaffold record under dir, default current directory) resolves locally; everything else reads the registry, or the export file --from names. " +
-		"The definition covers the envelope metadata, the schema's default version, and the version the system under dir pins, if it does. " +
+		"A workspace publish (a scalar publishes value in a scaffold record under dir, default current directory) resolves locally; everything else reads the registry, or with --registry-path the content in a folder, as the registry would serve it. " +
+		"The definition covers the envelope metadata, the labels, every version of the schema with its deprecation, and the version the system under dir pins, if it does. " +
 		"Use --output json for the same document machine-readable.",
 	Args: usageArgs(cobra.RangeArgs(1, 2)),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -61,7 +65,7 @@ var messageShowCmd = &cobra.Command{
 			fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 		}
 
-		reader, err := registryReader(messageShowOpts.from, messageShowOpts.registryURL)
+		reader, err := registryReader(messageShowOpts.registryPath, messageShowOpts.registryURL)
 		if err != nil {
 			return err
 		}
@@ -96,6 +100,15 @@ func printMessage(cmd *cobra.Command, e *MessageEntry, output string) error {
 	if e.Group != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "group:     %s\n", e.Group)
 	}
+	if e.Description != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "description: %s\n", e.Description)
+	}
+	for _, k := range slices.Sorted(maps.Keys(e.Labels)) {
+		fmt.Fprintf(cmd.OutOrStdout(), "label:     %s=%s\n", k, e.Labels[k])
+	}
+	if e.Deprecated != nil {
+		fmt.Fprintf(cmd.OutOrStdout(), "deprecated: %s\n", deprecationText(e.Deprecated))
+	}
 	if e.Path != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "path:      %s\n", e.Path)
 	}
@@ -110,6 +123,15 @@ func printMessage(cmd *cobra.Command, e *MessageEntry, output string) error {
 	}
 	if e.DataSchemaURL != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "dataschemaurl: %s\n", e.DataSchemaURL)
+	}
+	if e.Format != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "format:    %s\n", e.Format)
+	}
+	if len(e.Versions) > 0 {
+		fmt.Fprintf(cmd.OutOrStdout(), "versions:  %s\n", versionsText(e.Versions))
+	}
+	if e.Registry != "" {
+		fmt.Fprintf(cmd.OutOrStdout(), "registry:  %s\n", e.Registry)
 	}
 	if e.Pinned != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "pinned:    %s\n", e.Pinned)
@@ -126,6 +148,43 @@ func printMessage(cmd *cobra.Command, e *MessageEntry, output string) error {
 		fmt.Fprintf(cmd.OutOrStdout(), "envelope %s: %s%s\n", kv.Name, value, required)
 	}
 	return nil
+}
+
+// versionsText lists a schema's versions on one line: 1, 2 (default).
+func versionsText(versions []schemaVersionEntry) string {
+	out := make([]string, len(versions))
+	for i, v := range versions {
+		var notes []string
+		if v.Default {
+			notes = append(notes, "default")
+		}
+		if v.Deprecated != nil {
+			notes = append(notes, "deprecated: "+deprecationText(v.Deprecated))
+		}
+		out[i] = v.Version
+		if len(notes) > 0 {
+			out[i] += " (" + strings.Join(notes, "; ") + ")"
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// deprecationText is what a developer acts on: when, and what to use instead.
+func deprecationText(d *xregistry.Deprecation) string {
+	var parts []string
+	if d.Effective != nil {
+		parts = append(parts, "effective "+d.Effective.Format(time.DateOnly))
+	}
+	if d.Removal != nil {
+		parts = append(parts, "removal "+d.Removal.Format(time.DateOnly))
+	}
+	if d.Alternative != "" {
+		parts = append(parts, "use "+d.Alternative)
+	}
+	if len(parts) == 0 {
+		return "yes"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // withPin adds the pin the system under dir holds for the message, and the
@@ -150,6 +209,6 @@ func init() {
 	f := messageShowCmd.Flags()
 	f.StringVarP(&messageShowOpts.output, "output", "o", "plain", flagUsageOutput)
 	f.StringVar(&messageShowOpts.registryURL, "registry-url", "", flagUsageRegistryURL)
-	f.StringVar(&messageShowOpts.from, "from", "", flagUsageFrom)
+	f.StringVar(&messageShowOpts.registryPath, "registry-path", "", flagUsageReadRegistryPath)
 	messageCmd.AddCommand(messageShowCmd)
 }

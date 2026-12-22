@@ -5,6 +5,10 @@ description: How internal and external messages, subscribes, and publishes relat
 tags: [intropy, concepts, messaging]
 status: draft
 commands:
+  - intropy message create
+  - intropy message version
+  - intropy message deprecate
+  - intropy message check
   - intropy message list
   - intropy message show
   - intropy int create --subscribes
