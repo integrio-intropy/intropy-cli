@@ -85,7 +85,7 @@ func TestHelpTextCommandVerbsAreDocumented(t *testing.T) {
 		"intropy": true, "int": true, "template": true,
 		"deploy": true, "manifests": true, "release": true, "sys": true,
 		"message": true,
-		"version": true, "dashboard": true,
+		"version": true, "dashboard": true, "login": true, "logout": true,
 		// Command group for customer contexts; its subcommands (use, list,
 		// show) are documented verbs.
 		"context": true,

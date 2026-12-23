@@ -180,6 +180,8 @@ intropy
 │   ├── use <name>           Switch the active customer context
 │   ├── list                 List customer contexts
 │   └── show                 Show the active context's resolved settings
+├── login                  Log in to the message registry
+├── logout                 Forget the message registry login
 ├── dashboard [dir]        Browse the integrations scaffolded under dir
 └── version                Print version information
 ```
@@ -1287,6 +1289,24 @@ OCI operations use the standard Docker credential chain — log in once with
 `docker login`, `gh auth login` (for `ghcr.io`), or your registry-specific
 tooling, and the CLI will pick up the credentials transparently.
 
+A message registry may require a login of its own:
+
+```sh
+intropy login     # the registry at registryUrl, or --registry-url
+intropy logout
+```
+
+`login` prints a page to open and a code to enter there, on any machine, and
+waits. The registry names the identity provider, so there is nothing else to
+configure; when it trusts several, choose one with `--provider`. The token is
+kept per registry in `~/.config/intropy/credentials.json`, readable by you
+only, and renewed when it expires. Keep that file out of version control and
+backups you share.
+
+In CI, or for an xRegistry server with tokens of its own, set
+`INTROPY_REGISTRY_TOKEN`: it is sent as it is, ahead of any login. A token is
+only ever sent over https, or to this machine.
+
 ## Seeding test files from the dashboard
 
 An extractor's local input is a folder: the host's development definition
@@ -1332,6 +1352,7 @@ internal/template/    Template download, validation, describe, render
 internal/system/      System-host assembly and C# code generation
 
 internal/authoring/   Client for the message registry's authoring endpoint
+internal/registryauth/ Login and tokens for the message registry
 internal/xregistry/   Reader for the message registry's export document
 
 internal/config/      Per-user configuration (~/.config/intropy/config.yaml)

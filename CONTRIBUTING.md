@@ -267,6 +267,7 @@ internal/dashboard/   Local `intropy dashboard`: HTTP server + JSON API
 internal/topology/    topology.intropy.io/v1 schema + decoder (host graph verb output)
 internal/xregistry/   Message registry reader (xRegistry export)
 internal/authoring/   Message registry authoring: sends content, writes the answer
+internal/registryauth/ Message registry login: device flow, token storage
 internal/registry/    Generic OCI registry client — pull/push/index, ListTags
 internal/config/      Per-user settings (~/.config/intropy/config.yaml)
 internal/command/     Runner for external binaries (git, kustomize, dotnet, argocd)

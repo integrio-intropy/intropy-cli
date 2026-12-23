@@ -69,11 +69,19 @@ func registryURL(flagURL string) (string, error) {
 }
 
 func newXRegistryClient(url string) (*xregistry.Client, error) {
-	return xregistry.New(url, xregistry.WithUserAgent(userAgent()))
+	token, err := registryToken(url)
+	if err != nil {
+		return nil, err
+	}
+	return xregistry.New(url, xregistry.WithUserAgent(userAgent()), xregistry.WithToken(token))
 }
 
 func newAuthoringClient(url string) (*authoring.Client, error) {
-	return authoring.New(url, userAgent())
+	token, err := registryToken(url)
+	if err != nil {
+		return nil, err
+	}
+	return authoring.New(url, userAgent(), token)
 }
 
 // workspaceMessages indexes the publishes declarations under dir. Scan and

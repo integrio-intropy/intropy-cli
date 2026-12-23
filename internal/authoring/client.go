@@ -19,6 +19,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/integrio-intropy/intropy-cli/internal/registryauth"
 )
 
 // Operations of the endpoint.
@@ -121,6 +123,8 @@ var ErrUnsupported = errors.New("the registry does not offer authoring")
 
 // Client speaks to one registry's authoring endpoint.
 type Client struct {
+	registry   string
+	token      func(context.Context) (string, error)
 	endpoint   string
 	httpClient *http.Client
 	userAgent  string
@@ -133,8 +137,9 @@ const (
 	maxBodyBytes = 64 << 20
 )
 
-// New builds a Client for the registry at baseURL.
-func New(baseURL, userAgent string) (*Client, error) {
+// New builds a Client for the registry at baseURL. token returns the bearer
+// token for a request, or "" for none; nil sends none.
+func New(baseURL, userAgent string, token func(context.Context) (string, error)) (*Client, error) {
 	u, err := url.Parse(strings.TrimSuffix(baseURL, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("parse registry URL %q: %w", baseURL, err)
@@ -143,6 +148,8 @@ func New(baseURL, userAgent string) (*Client, error) {
 		return nil, fmt.Errorf("registry URL %q is not absolute", baseURL)
 	}
 	return &Client{
+		registry:  baseURL,
+		token:     token,
 		endpoint:  u.JoinPath(endpointPath).String(),
 		userAgent: userAgent,
 		httpClient: &http.Client{
@@ -168,6 +175,15 @@ func (c *Client) Do(ctx context.Context, r Request) (*Result, error) {
 	req.Header.Set("Accept", "application/json")
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
+	}
+	if c.token != nil {
+		token, err := c.token(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("POST %s: %w", c.endpoint, err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -198,5 +214,5 @@ func (c *Client) Do(ctx context.Context, r Request) (*Result, error) {
 		Title string `json:"title"`
 	}
 	_ = json.Unmarshal(data, &problem)
-	return nil, fmt.Errorf("POST %s: registry returned %s: %s", c.endpoint, resp.Status, problem.Title)
+	return nil, fmt.Errorf("POST %s: registry returned %s: %s%s", c.endpoint, resp.Status, problem.Title, registryauth.Rejected(resp.StatusCode, c.registry))
 }

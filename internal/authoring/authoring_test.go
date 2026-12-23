@@ -157,7 +157,7 @@ func TestClient(t *testing.T) {
 	var got Request
 	status, answer := 200, `{"files":{"labels.yaml":"eA=="},"version":"/v/1","issues":[{"level":"warning","file":"f","message":"m"}]}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/sub/authoring" || r.Header.Get("User-Agent") != "intropy/test" {
+		if r.Method != "POST" || r.URL.Path != "/sub/authoring" || r.Header.Get("User-Agent") != "intropy/test" || r.Header.Get("Authorization") != "Bearer t0ken" {
 			t.Errorf("%s %s %q", r.Method, r.URL.Path, r.Header.Get("User-Agent"))
 		}
 		got = Request{}
@@ -169,7 +169,7 @@ func TestClient(t *testing.T) {
 		_, _ = w.Write([]byte(answer))
 	}))
 	defer srv.Close()
-	c, err := New(srv.URL+"/sub/", "intropy/test")
+	c, err := New(srv.URL+"/sub/", "intropy/test", func(context.Context) (string, error) { return "t0ken", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestClient(t *testing.T) {
 			t.Errorf("%d: err = %v", status, err)
 		}
 	}
-	if _, err := New("registry.example.com", ""); err == nil {
+	if _, err := New("registry.example.com", "", nil); err == nil {
 		t.Error("a relative URL was accepted")
 	}
 }
