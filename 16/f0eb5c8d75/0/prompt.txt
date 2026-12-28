@@ -1,0 +1,17 @@
+Can you commit the changes to this branch? No co-author
+
+---
+
+Also push it
+
+---
+
+Create a PR
+
+---
+
+yes
+
+---
+
+The pipeline fails

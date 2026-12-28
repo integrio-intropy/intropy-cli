@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.8.42",
+  "checkpoint_id": "16f0eb5c8d75",
+  "strategy": "manual-commit",
+  "branch": "feat/registry-contracts",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "internal/atrium/publish_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/16/f0eb5c8d75/0/metadata.json",
+      "transcript": "/16/f0eb5c8d75/0/full.jsonl",
+      "compact_transcript": "/16/f0eb5c8d75/0/transcript.jsonl",
+      "content_hash": "/16/f0eb5c8d75/0/content_hash.txt",
+      "prompt": "/16/f0eb5c8d75/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 105140,
+    "cache_read_tokens": 1660278,
+    "output_tokens": 9357,
+    "api_call_count": 18
+  }
+}
