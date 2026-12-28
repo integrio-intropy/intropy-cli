@@ -3,7 +3,7 @@
   "checkpoint_id": "f7a9129e6ed4",
   "strategy": "manual-commit",
   "branch": "feat/registry-contracts",
-  "checkpoints_count": 2,
+  "checkpoints_count": 21,
   "files_touched": [
     "AGENTS.md",
     "README.md",
@@ -39,13 +39,20 @@
       "compact_transcript": "/f7/a9129e6ed4/0/transcript.jsonl",
       "content_hash": "/f7/a9129e6ed4/0/content_hash.txt",
       "prompt": "/f7/a9129e6ed4/0/prompt.txt"
+    },
+    {
+      "metadata": "/f7/a9129e6ed4/1/metadata.json",
+      "transcript": "/f7/a9129e6ed4/1/full.jsonl",
+      "compact_transcript": "/f7/a9129e6ed4/1/transcript.jsonl",
+      "content_hash": "/f7/a9129e6ed4/1/content_hash.txt",
+      "prompt": "/f7/a9129e6ed4/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 10,
-    "cache_creation_tokens": 53087,
-    "cache_read_tokens": 202137,
-    "output_tokens": 3280,
-    "api_call_count": 4
+    "input_tokens": 526,
+    "cache_creation_tokens": 2165420,
+    "cache_read_tokens": 46592235,
+    "output_tokens": 396115,
+    "api_call_count": 219
   }
 }
