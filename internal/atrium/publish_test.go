@@ -32,6 +32,8 @@ func workspace(t *testing.T) string {
 
 	clone := t.TempDir()
 	gittest.Run(t, clone, "clone", "--quiet", origin, ".")
+	gittest.Run(t, clone, "config", "user.email", "test@example.com")
+	gittest.Run(t, clone, "config", "user.name", "test")
 	// A local path is not a hosted remote; point origin's URL somewhere that
 	// names an owner while fetches still go to the local origin.
 	gittest.Run(t, clone, "config", "remote.origin.url", "git@github.com:acme/order-flow.git")
