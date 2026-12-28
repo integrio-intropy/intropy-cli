@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.8.42",
+  "checkpoint_id": "f7a9129e6ed4",
+  "strategy": "manual-commit",
+  "branch": "feat/registry-contracts",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "catalog/concepts/messages-and-subscriptions.md",
+    "cmd/intropy/contracts_project.go",
+    "cmd/intropy/errors.go",
+    "cmd/intropy/flagtext.go",
+    "cmd/intropy/int_create.go",
+    "cmd/intropy/int_create_contract.go",
+    "cmd/intropy/int_create_contract_test.go",
+    "cmd/intropy/message.go",
+    "cmd/intropy/message_add.go",
+    "cmd/intropy/sys_update.go",
+    "cmd/intropy/sys_update_test.go",
+    "internal/contracts/lock.go",
+    "internal/contracts/vendor.go",
+    "internal/system/assemble.go",
+    "internal/system/check.go",
+    "internal/system/check_test.go",
+    "internal/system/update.go",
+    "internal/template/create.go",
+    "internal/template/create_test.go",
+    "internal/template/dependencies.go",
+    "internal/template/dependencies_test.go",
+    "internal/xregistry/contract.go",
+    "internal/xregistry/contract_test.go",
+    "internal/xregistry/reader_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/f7/a9129e6ed4/0/metadata.json",
+      "transcript": "/f7/a9129e6ed4/0/full.jsonl",
+      "compact_transcript": "/f7/a9129e6ed4/0/transcript.jsonl",
+      "content_hash": "/f7/a9129e6ed4/0/content_hash.txt",
+      "prompt": "/f7/a9129e6ed4/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 53087,
+    "cache_read_tokens": 202137,
+    "output_tokens": 3280,
+    "api_call_count": 4
+  }
+}

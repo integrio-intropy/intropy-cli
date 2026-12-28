@@ -1,0 +1,5 @@
+Can the built in docs in the CLI be used to drive an agent not only for figuring out how to do certain things but also figuring out the process?
+
+---
+
+Is this a common way to do this or are we inventing something?
