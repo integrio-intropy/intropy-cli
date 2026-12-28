@@ -1,7 +1,8 @@
-// Package xregistry is a read-only client for the Intropy xRegistry
-// service: message, endpoint, and schema discovery over GET /export, plus
-// in-memory lookup helpers that find one message or schema in the export
-// document.
+// Package xregistry reads an Intropy xRegistry: a Reader returns the
+// registry's export document, from the running service (Client, over
+// GET /export) or from content not served yet (Document), and the
+// in-memory helpers find one message or schema in that document. Callers
+// take a Reader, so they never depend on where the content is read from.
 //
 // It shares a name and nothing else with internal/registry, the OCI
 // registry client — different protocol, different base URL, different
@@ -18,6 +19,7 @@ package xregistry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +27,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/integrio-intropy/intropy-cli/internal/registryauth"
 )
 
 // Client speaks to one read-only xRegistry service. Construct with New;
@@ -35,6 +39,7 @@ type Client struct {
 	base       *url.URL
 	httpClient *http.Client
 	userAgent  string
+	token      TokenFunc
 }
 
 const defaultHTTPTimeout = 15 * time.Second
@@ -42,7 +47,11 @@ const defaultHTTPTimeout = 15 * time.Second
 type options struct {
 	httpClient *http.Client
 	userAgent  string
+	token      TokenFunc
 }
+
+// TokenFunc returns the bearer token for a request, or "" for none.
+type TokenFunc func(context.Context) (string, error)
 
 // Option customises New.
 type Option func(*options)
@@ -58,6 +67,11 @@ func WithUserAgent(ua string) Option {
 	return func(o *options) { o.userAgent = ua }
 }
 
+// WithToken sends the token f returns with every request.
+func WithToken(f TokenFunc) Option {
+	return func(o *options) { o.token = f }
+}
+
 // New builds a Client for the service at baseURL. The base URL must parse
 // and be absolute: a relative base would make every request path a guess.
 func New(baseURL string, opts ...Option) (*Client, error) {
@@ -68,11 +82,24 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 	if !u.IsAbs() {
 		return nil, fmt.Errorf("xRegistry base URL %q is not absolute", baseURL)
 	}
-	o := options{httpClient: &http.Client{Timeout: defaultHTTPTimeout}}
+	o := options{httpClient: &http.Client{Timeout: defaultHTTPTimeout, CheckRedirect: keepToken}}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return &Client{base: u, httpClient: o.httpClient, userAgent: o.userAgent}, nil
+	return &Client{base: u, httpClient: o.httpClient, userAgent: o.userAgent, token: o.token}, nil
+}
+
+// keepToken follows redirects like the default client, but never carries a
+// token to another origin: the default client does for a subdomain, and from
+// https to http.
+func keepToken(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if from := via[0].URL; req.Header.Get("Authorization") != "" && (req.URL.Scheme != from.Scheme || req.URL.Host != from.Host) {
+		return fmt.Errorf("the registry redirects to %s://%s, which must not get its token", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 // BaseURL reports the service root the client was built against, without
@@ -92,6 +119,15 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	if c.userAgent != "" {
 		req.Header.Set("User-Agent", c.userAgent)
 	}
+	if c.token != nil {
+		token, err := c.token(ctx)
+		if err != nil {
+			return fmt.Errorf("GET %s: %w", u.String(), err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("GET %s: %w", u.String(), err)
@@ -102,7 +138,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("read %s: %w", u.String(), err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: registry returned %s: %s", u.String(), resp.Status, errorBody(body))
+		return fmt.Errorf("GET %s: registry returned %s: %s%s", u.String(), resp.Status, errorBody(body), registryauth.Rejected(resp.StatusCode, c.BaseURL()))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("parse %s: %w", u.String(), err)
@@ -116,17 +152,22 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 const maxBodyBytes = 64 << 20
 
 // errorBody condenses an xRegistry error document ({code, detail, status})
-// into one line; a body that does not parse is shown truncated as-is.
+// or a problem document ({title}) into one line; a body that does not parse is shown truncated as-is.
 func errorBody(body []byte) string {
 	var doc struct {
 		Code   string `json:"code"`
 		Detail string `json:"detail"`
+		Title  string `json:"title"`
 	}
 	if err := json.Unmarshal(body, &doc); err == nil && doc.Code != "" {
 		if doc.Detail != "" {
 			return doc.Code + ": " + doc.Detail
 		}
 		return doc.Code
+	}
+	// A refusal that is not about the request, such as a missing token.
+	if doc.Title != "" {
+		return doc.Title
 	}
 	const maxLen = 200
 	s := string(body)

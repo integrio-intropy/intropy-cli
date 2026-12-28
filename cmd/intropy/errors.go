@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // usageError wraps an error to signal that it should map to exit code 2.
 // Use this for invalid arguments, missing flags, and other caller mistakes.
@@ -19,4 +22,11 @@ func (e *usageError) Unwrap() error {
 // newUsageErrorf creates a usageError with formatted text.
 func newUsageErrorf(format string, args ...any) error {
 	return &usageError{err: fmt.Errorf(format, args...)}
+}
+
+// isUsageError reports whether err is about how the command was called or
+// configured, not about what it ran into.
+func isUsageError(err error) bool {
+	var usage *usageError
+	return errors.As(err, &usage)
 }

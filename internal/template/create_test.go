@@ -46,7 +46,7 @@ func TestCreateWritesOutputJSON(t *testing.T) {
 	jsonPath := filepath.Join(t.TempDir(), "result.json")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:   "test-template",
 		OutputDir:  outDir,
 		Version:    "v9.9.9",
@@ -96,7 +96,7 @@ func TestCreateOnManifestAbortsBeforeOutput(t *testing.T) {
 	gate := errors.New("gate says no")
 	called := false
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "test-template",
 		OutputDir: outDir,
 		Version:   "v9.9.9",
@@ -127,7 +127,7 @@ func TestCreateWritesScaffoldFile(t *testing.T) {
 	lib := newTemplateLibrary(t, "v2.0.0")
 
 	outDir := filepath.Join(t.TempDir(), "out")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "test-template",
 		OutputDir: outDir,
 		Version:   "v2.0.0",
@@ -161,7 +161,7 @@ func TestCreateOutputJSONStdout(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "out")
 	var stdout, stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:   "test-template",
 		OutputDir:  outDir,
 		Version:    "v1",
@@ -188,7 +188,7 @@ func TestCreateDoesNotCreateOutputDirWhenValidationFails(t *testing.T) {
 	lib := newTemplateLibrary(t, "v1")
 
 	outDir := filepath.Join(t.TempDir(), "out")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "test-template",
 		OutputDir: outDir,
 		Version:   "v1",
@@ -210,7 +210,7 @@ func TestCreateReadsStdinValues(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "out")
 	jsonPath := filepath.Join(t.TempDir(), "result.json")
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:   "test-template",
 		OutputDir:  outDir,
 		Version:    "v1",
@@ -248,7 +248,7 @@ func TestCreateFactsEnrichMissingParameterError(t *testing.T) {
 		}},
 	})
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "test-template",
 		OutputDir: filepath.Join(t.TempDir(), "out"),
 		Version:   "v1",
@@ -273,7 +273,7 @@ func TestCreateWithoutFactsResolvesAsBefore(t *testing.T) {
 	lib := newTemplateLibrary(t, "v1")
 
 	outDir := filepath.Join(t.TempDir(), "out")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "test-template",
 		OutputDir: outDir,
 		Version:   "v1",
@@ -325,7 +325,7 @@ func TestCreatePrefillsWiringFromWorkspaceFacts(t *testing.T) {
 
 	var stderr bytes.Buffer
 	outDir := filepath.Join(t.TempDir(), "order-loader")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "loader",
 		OutputDir: outDir,
 		Version:   "v1",
@@ -361,7 +361,7 @@ func TestCreateSetOverridesPrefill(t *testing.T) {
 	})
 
 	outDir := filepath.Join(t.TempDir(), "shipment-loader")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "loader",
 		OutputDir: outDir,
 		Version:   "v1",
@@ -415,7 +415,7 @@ func TestCreateSubscribeWritesScalarMessage(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "order-loader")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "message-loader",
 		OutputDir:        outDir,
 		Version:          "v9.9.9",
@@ -449,7 +449,7 @@ func TestCreateSubscribeRejectsConflictingMessageValue(t *testing.T) {
 	lib := newMessageTemplateLibrary(t, "v9.9.9")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "message-loader",
 		OutputDir:        filepath.Join(t.TempDir(), "out"),
 		Version:          "v9.9.9",
@@ -473,7 +473,7 @@ func TestCreateSubscribeGate(t *testing.T) {
 	lib := newTemplateLibrary(t, "v9.9.9")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "test-template",
 		OutputDir:        filepath.Join(t.TempDir(), "out"),
 		Version:          "v9.9.9",
@@ -540,7 +540,7 @@ func TestCreatePublishesWritesScalarMessage(t *testing.T) {
 	lib := newMessageDirectionLibrary(t, "v9.9.9")
 	outDir := filepath.Join(t.TempDir(), "order-extractor")
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "message-extractor",
 		OutputDir:        outDir,
 		Version:          "v9.9.9",
@@ -576,7 +576,7 @@ func TestCreateMessageDirectionGate(t *testing.T) {
 		{name: "publishes against transactional", template: "message-transactional", publishes: "m", wantErr: "wire no messages"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Create(context.Background(), CreateOptions{
+			_, err := Create(context.Background(), CreateOptions{
 				Template:         tc.template,
 				OutputDir:        filepath.Join(t.TempDir(), "out"),
 				Version:          "v9.9.9",
@@ -596,7 +596,7 @@ func TestCreateMessageDirectionGate(t *testing.T) {
 
 func TestCreateRejectsSubscribeAndPublishesTogether(t *testing.T) {
 	lib := newMessageDirectionLibrary(t, "v9.9.9")
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "message-extractor",
 		OutputDir:        filepath.Join(t.TempDir(), "out"),
 		Version:          "v9.9.9",
@@ -616,7 +616,7 @@ func TestCreateNoInputMessageParameterHintsDirection(t *testing.T) {
 	lib := newMessageDirectionLibrary(t, "v9.9.9")
 	for _, tc := range []struct{ template, flag string }{{"message-loader", "--subscribes"}, {"message-extractor", "--publishes"}} {
 		t.Run(tc.template, func(t *testing.T) {
-			err := Create(context.Background(), CreateOptions{
+			_, err := Create(context.Background(), CreateOptions{
 				Template:  tc.template,
 				OutputDir: filepath.Join(t.TempDir(), "out"),
 				Version:   "v9.9.9",
@@ -654,7 +654,7 @@ spec:
 		"multi-message/template.yaml":           manifest,
 		"multi-message/skeleton/README.md.tmpl": "{{ .integrationName }}\n",
 	})
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "multi-message",
 		OutputDir:        filepath.Join(t.TempDir(), "out"),
 		Version:          "v9.9.9",
@@ -680,6 +680,81 @@ func TestGateMessageDirectionRejectsMessageFlagsForJobs(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "jobs run their own work") {
 			t.Errorf("%s: error %q should say why a job wires no messages", direction, err)
+		}
+	}
+}
+
+// Further --publishes messages land in alsoPublishes, which only a template
+// release declaring the parameter can record.
+func TestCreateRecordsFurtherPublishedMessages(t *testing.T) {
+	withAlso := strings.Replace(messageExtractorYAML, "      publishes:\n        type: string\n",
+		"      publishes:\n        type: string\n      alsoPublishes:\n        type: array\n        items:\n          type: string\n", 1)
+	lib := newTestLibrary(t, "v9.9.9", map[string]string{
+		"old-extractor/template.yaml":           strings.Replace(messageExtractorYAML, "name: message-extractor", "name: old-extractor", 1),
+		"old-extractor/skeleton/README.md.tmpl": "{{ .publishes }}\n",
+		"new-extractor/template.yaml":           strings.Replace(withAlso, "name: message-extractor", "name: new-extractor", 1),
+		"new-extractor/skeleton/README.md.tmpl": "{{ .publishes }}{{ range .alsoPublishes }} {{ . }}{{ end }}\n",
+	})
+	create := func(tmpl string, also ...string) (string, error) {
+		outDir := filepath.Join(t.TempDir(), "edi-extractor")
+		_, err := Create(context.Background(), CreateOptions{
+			Template:         tmpl,
+			OutputDir:        outDir,
+			Version:          "v9.9.9",
+			SetValues:        map[string]any{"integrationName": "edi"},
+			NoInput:          true,
+			Stderr:           io.Discard,
+			Source:           lib.sourceOpts(t.TempDir(), nil),
+			PublishesMessage: "order-received",
+			AlsoPublishes:    also,
+		})
+		return outDir, err
+	}
+
+	outDir, err := create("new-extractor", "order-confirmed", "invoice-sent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(outDir, "README.md")); string(got) != "order-received order-confirmed invoice-sent\n" {
+		t.Errorf("rendered %q", got)
+	}
+	record, err := LoadScaffold(filepath.Join(outDir, ScaffoldRelPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if also, _ := record.Values[KeyAlsoPublishes].([]any); len(also) != 2 || also[0] != "order-confirmed" {
+		t.Errorf("values.alsoPublishes = %v", record.Values[KeyAlsoPublishes])
+	}
+
+	if _, err := create("old-extractor", "order-confirmed"); !errors.Is(err, ErrNoAlsoPublishes) {
+		t.Errorf("err = %v, want ErrNoAlsoPublishes", err)
+	}
+	if _, err := create("new-extractor", "order-received"); !errors.Is(err, ErrMessageParameterConflict) {
+		t.Errorf("err = %v, want the repeated message refused", err)
+	}
+}
+
+func TestDeclaredOnlyDropsWhatTheTemplateDoesNotTake(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "template.yaml")
+	if err := os.WriteFile(path, []byte(depComponentYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := LoadTemplate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Under --set and values files, over the template's own default.
+	defaults := declaredOnly(tmpl, map[string]any{"org": "Fluxia", "topic": "orders"})
+	for want, sets := range map[string]map[string]any{
+		"Fluxia": {"name": "x"},
+		"Other":  {"name": "x", "org": "Other"},
+	} {
+		values, err := ResolveWith(tmpl, ResolveOptions{Base: defaults, Sets: sets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := values["topic"]; ok || values["org"] != want {
+			t.Errorf("sets %v: values = %v, want org %s and no topic", sets, values, want)
 		}
 	}
 }

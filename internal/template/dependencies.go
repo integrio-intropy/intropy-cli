@@ -3,6 +3,7 @@ package template
 import (
 	"errors"
 	"fmt"
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
 	"io"
 	"os"
 	"path"
@@ -139,7 +140,11 @@ func renderDependency(dep DependencySpec, name, depDir string, sets map[string]a
 	// --force never propagates to dependencies: overwriting a shared
 	// project that other components already reference is destructive at a
 	// distance. Regenerating one is an explicit `int create <template> --force`.
-	if err := renderCreateOutput(filepath.Join(depRoot, templateSkeletonDir), depTmpl, dep.Template, depDir, false, values); err != nil {
+	// The one non-empty folder a dependency renders into is a contracts
+	// project that holds only the system's registry pins, which no skeleton
+	// produces.
+	pinsOnly := contracts.PinsOnly(depDir)
+	if err := renderCreateOutput(filepath.Join(depRoot, templateSkeletonDir), depTmpl, dep.Template, depDir, pinsOnly, values); err != nil {
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)
 	}
 
@@ -184,9 +189,10 @@ func fillDependency(dep DependencySpec, depDir string, sets map[string]any, dc *
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)
 	}
 	// Without a baseline or Force, an update render writes only what is
-	// absent: a differing file is a conflict, and a conflict is never written.
+	// absent: a differing file is a conflict, which SkipConflicts leaves as it
+	// is while the absent files still land.
 	outcomes, err := RenderUpdate(filepath.Join(depRoot, templateSkeletonDir), depDir, values, depTmpl.Spec.Files,
-		RenderUpdateOptions{})
+		RenderUpdateOptions{SkipConflicts: true})
 	if err != nil {
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)
 	}
@@ -249,7 +255,7 @@ func dependencyDirScaffold(dir, wantTemplate string) (*Scaffold, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) > 0 {
+	if len(entries) > 0 && !contracts.PinsOnly(dir) {
 		return nil, fmt.Errorf("dependency target %s is not empty and has no %s — refusing to overwrite an unmanaged directory", dir, ScaffoldRelPath)
 	}
 	return nil, nil

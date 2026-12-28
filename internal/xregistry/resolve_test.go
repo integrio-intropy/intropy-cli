@@ -57,7 +57,7 @@ func TestFindMessageEmptyExportDegradesToEmptyMaps(t *testing.T) {
 	}
 }
 
-func TestDefaultSchemaVersionXIDPinsTheDefaultVersion(t *testing.T) {
+func TestDefaultSchemaVersionPinsTheDefaultVersion(t *testing.T) {
 	doc := &Export{
 		SchemaGroups: map[string]SchemaGroup{
 			"sg": {ID: "sg", Schemas: map[string]Schema{
@@ -68,22 +68,38 @@ func TestDefaultSchemaVersionXIDPinsTheDefaultVersion(t *testing.T) {
 			}},
 		},
 	}
-	xid, err := DefaultSchemaVersionXID(doc, "/schemagroups/sg/schemas/s")
+	v, err := DefaultSchemaVersion(doc, "/schemagroups/sg/schemas/s")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if xid != "/schemagroups/sg/schemas/s/versions/3" {
-		t.Errorf("xid = %q, want the default version's xid", xid)
+	if v.XID != "/schemagroups/sg/schemas/s/versions/3" {
+		t.Errorf("xid = %q, want the default version's xid", v.XID)
 	}
 
 	for _, bad := range []string{"not-an-xid", "/schemagroups/sg/schemas/unknown", "/schemagroups/unknown/schemas/s"} {
-		if _, err := DefaultSchemaVersionXID(doc, bad); err == nil {
-			t.Errorf("DefaultSchemaVersionXID(%q) err = nil, want SchemaNotFoundError", bad)
+		if _, err := DefaultSchemaVersion(doc, bad); err == nil {
+			t.Errorf("DefaultSchemaVersion(%q) err = nil, want SchemaNotFoundError", bad)
 		} else {
 			var notFound *SchemaNotFoundError
 			if !errors.As(err, &notFound) {
-				t.Errorf("DefaultSchemaVersionXID(%q) err = %v, want SchemaNotFoundError", bad, err)
+				t.Errorf("DefaultSchemaVersion(%q) err = %v, want SchemaNotFoundError", bad, err)
 			}
 		}
+	}
+}
+
+func TestSchemaVersionsAreInNumberOrder(t *testing.T) {
+	doc := &Export{SchemaGroups: map[string]SchemaGroup{"g": {Schemas: map[string]Schema{"s": {Versions: map[string]Version{
+		"10": {VersionID: "10"}, "9": {VersionID: "9"}, "1": {VersionID: "1"},
+	}}}}}}
+	var got []string
+	for _, v := range SchemaVersions(doc, "/schemagroups/g/schemas/s") {
+		got = append(got, v.VersionID)
+	}
+	if strings.Join(got, " ") != "1 9 10" {
+		t.Errorf("versions = %v", got)
+	}
+	if v := SchemaVersions(doc, "not-an-xid"); v != nil {
+		t.Errorf("versions of no schema = %v", v)
 	}
 }

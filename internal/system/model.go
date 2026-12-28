@@ -1,6 +1,9 @@
 package system
 
-import "github.com/integrio-intropy/intropy-cli/internal/template"
+import (
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
+	"github.com/integrio-intropy/intropy-cli/internal/template"
+)
 
 // TopicKey identifies a topic within the system: the pub/sub component it
 // lives on plus the topic name. Two scaffolds naming the same key declare
@@ -34,6 +37,11 @@ type Message struct {
 	// Pubsub and Topic are the channel the message travels: its producer's.
 	Pubsub string `json:"pubsub,omitempty"`
 	Topic  string `json:"topic,omitempty"`
+	// Schema is the registry schema version the system pins for the
+	// message, as an xid; empty for a message the system does not pin. The
+	// host declares it, so its published graph names the contract without
+	// the workspace beside it.
+	Schema string `json:"schema,omitempty"`
 }
 
 // Component is one assembled system block. Its wiring is shape-driven:
@@ -66,6 +74,10 @@ type Component struct {
 	// Message carries the component's message wiring: what it publishes or
 	// subscribes by name. A routing subscriber's Message is its first route.
 	Message *MessageWiring
+
+	// AlsoPublishes are the other messages a producer publishes, on its
+	// Message's topic; see Published.
+	AlsoPublishes []MessageWiring `json:"-"`
 
 	// Routes are a subscriber's rules in the order the sidecar evaluates
 	// them, and Default what becomes of the events none of them matches.
@@ -140,6 +152,9 @@ type Model struct {
 	// exists — valid for a topic-free system, and for a topic-bearing one
 	// the host template scaffolds the contracts project as a dependency.
 	Shared *SharedLibrary
+	// Pins are the registry pins of the contracts project, empty when the
+	// system pins nothing.
+	Pins *contracts.Lock
 }
 
 // UsePubsub names the pub/sub of every channel Assemble left on the system's
@@ -162,4 +177,14 @@ func (m *Model) UsePubsub(pubsub string) {
 			m.Messages[i].Pubsub = pubsub
 		}
 	}
+}
+
+// Published is every message a producer publishes: the one its pipeline is
+// typed by, then the others it declares. Nil for a component that publishes
+// nothing.
+func (c *Component) Published() []MessageWiring {
+	if c.Message == nil || c.Message.Kind != MessagePublish {
+		return nil
+	}
+	return append([]MessageWiring{*c.Message}, c.AlsoPublishes...)
 }

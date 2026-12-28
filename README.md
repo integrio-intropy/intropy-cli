@@ -151,7 +151,17 @@ intropy
 │   ├── list                   List the templates in the library
 │   └── show <template>        Show a template's manifest and parameter schema
 ├── sys                    Manage integration systems
-│   └── create                 Assemble scaffolded integrations into a system host
+│   ├── create                 Assemble scaffolded integrations into a system host
+│   └── publish                Publish the system's topology to Atrium
+├── message                Define, discover and pin messages
+│   ├── init <registry-id>     Start a registry in an empty content folder
+│   ├── create <message>       Define a message and version 1 of its schema
+│   ├── version <message>      Add the next version of a message's schema
+│   ├── deprecate <message>    Deprecate a message or one version of its schema
+│   ├── check                  Check the registry's content folder
+│   ├── list [dir]             List messages from the registry and this workspace
+│   ├── show <message>         Show one message's definition
+│   └── add <message>          Pin a registry message in a system
 ├── manifests              Inspect, render, and create Kubernetes manifests
 │   ├── inspect                Inspect the deployment model derived from a system topology
 │   ├── render                 Render a system's manifests as YAML
@@ -170,6 +180,8 @@ intropy
 │   ├── use <name>           Switch the active customer context
 │   ├── list                 List customer contexts
 │   └── show                 Show the active context's resolved settings
+├── login                  Log in to the message registry
+├── logout                 Forget the message registry login
 ├── dashboard [dir]        Browse the integrations scaffolded under dir
 └── version                Print version information
 ```
@@ -375,6 +387,158 @@ kinds. The assembled kinds:
   against a job template are usage errors.
 
 Validate the result from the host directory with `dotnet run -- check`.
+
+### Check the host's registry pins
+
+`dotnet run -- check` validates the topology, but does not read
+`contracts.lock.json`. `sys check` compares the two, from the host directory:
+
+```bash
+cd order-flow
+intropy sys check
+# ok: 2 registry pin(s) match contracts.lock.json
+```
+
+It builds the host and compares the schema version each message declares with
+the system's pin. It prints one line per disagreement on stderr and exits `1`:
+a pin the lock does not hold, a pinned message declared without its pin, or
+another version. A host that does not build also fails. A pin no declared
+message uses is fine. The registry is never read, and no source file, lock or
+scaffold record changes; the build may restore packages.
+
+`intropy sys update --message` moves a pin and the host together; a plain
+`intropy sys update` brings along a host that is behind the lock. It does not repair a declaration edited by hand: correct that in the host.
+
+### Publish the topology to Atrium
+
+`sys publish` builds the system host, runs its `graph` verb and posts the
+topology to the customer's Atrium portal, with the commit, the `origin`
+repository as `owner/name`, and the docs Atrium shows beside the system and
+its components: `README.md` and `RUNBOOK.md` from the system's directory (the
+system host's parent, or the repository root when the system has none there),
+and from each component's directory. In a repository with several systems,
+give each its own README and runbook beside its host.
+
+```sh
+export INTROPY_ATRIUM_TOKEN=…            # Atrium's ingest token
+intropy sys publish --atrium-url https://atrium.acme.example
+```
+
+Atrium shows the topology of a system's newest commit, so HEAD must be
+pushed to the remote's default branch and the system's directory must be
+clean. The commit's committer time is sent with it: a CI job that finishes
+late stores its older commit's topology without replacing the newer one, and
+says so. Atrium stores only `main`; publishing from another default branch
+is accepted and ignored. Publishing a commit Atrium already holds changes
+nothing. A component or message name that another system already uses is
+refused with the name that clashes. The record is
+sent without the host's development section, which holds paths on this
+machine.
+
+The URL comes from `--atrium-url`, `INTROPY_ATRIUM_URL`, or `atriumUrl` in the
+active context or the config file. The token is read only from
+`INTROPY_ATRIUM_TOKEN`; there is no config key for it.
+
+## Messages (`intropy message`)
+
+A message registry's content is a folder of files in git: one file per
+message and one per schema version. The commands below write to a working
+tree of it, and publishing is a commit, a review and a merge.
+
+```sh
+export INTROPY_REGISTRY_PATH=./registry
+export INTROPY_REGISTRY_URL=https://registry.example.com
+
+intropy message init acme --base-url https://registry.example.com
+intropy message create com.acme.order.placed --group com.acme.order --schema order.json
+intropy message version com.acme.order.placed --schema order-2.json
+intropy message check
+```
+
+The registry applies its own rules to every change: the CLI sends it the
+content folder with the change, and writes the files it answers with. The
+registry stores and publishes nothing of what it is sent. When it refuses,
+for example because a required label is missing, nothing is written.
+
+This takes a running Pinakes registry with authoring turned on
+(`authoring.enabled` in its chart). Only `message init` works without one,
+since a registry needs a `registry.yaml` before it can start.
+
+A schema version must be forward compatible: a subscriber on the older
+version accepts every event the new one allows. A breaking change is a new
+message, which deprecates the old one:
+
+```sh
+intropy message create com.acme.order.placed.v2 --group com.acme.order \
+  --schema order-breaking.json \
+  --replaces com.acme.order.placed --removal 2027-06-01
+```
+
+`message deprecate <message>` deprecates a message without a successor, and
+`message deprecate <message>@<version>` one version of its schema.
+
+`message check` has the registry check the content, and compares the
+published versions with the merge base of the main branch, exiting 1 when
+either is wrong. Name another branch with `--base`.
+
+### Use a message in a system
+
+A component's first use of a message pins it for the whole system:
+
+```sh
+intropy int create extractor -n OrderIntake --publishes com.acme.order.placed
+intropy int create loader -n OrderWriter --subscribes com.acme.order.placed@1
+```
+
+The pin is the default version of the message's schema, or the one named with
+`@<version>`. It goes into `contracts.lock.json` in the contracts project, with
+the schema stored beside it, and the build generates the payload type from
+that. Builds never read the registry, and neither does a later component that
+uses the same message. A new pin's payload type is the PascalCase of the
+message; choose another with `--set payloadType=<Type>`.
+
+The topic of a registry message is the id of its message group, here
+`com.acme.order`, so a publisher and a subscriber in different systems agree on
+it without naming it. Draw a message group per topic. `--set topic=<topic>`
+names another one, and then every subscriber in another system must name it
+too; a component beside the publisher follows it. A private message's topic is
+its own name.
+
+A pin moves only when you ask, and for the whole system at once:
+
+```sh
+intropy sys update --message com.acme.order.placed      # to the default version
+intropy sys update --message com.acme.order.placed@2
+intropy sys update --message '*'                        # every pin
+```
+
+The host is worked out first: when its files were edited by hand and cannot be
+updated, no pin moves. `--dry-run` shows the plan.
+
+### Messages private to a system
+
+A message only one system uses needs no registry. Declare it with `--local`,
+and write its contract by hand in the contracts project:
+
+```sh
+intropy int create extractor -n OrderValidator --publishes order-validated --local
+intropy int create loader -n OrderArchive --subscribes order-validated
+```
+
+Only the component that declares it needs the flag. Without it, a name the
+registry does not hold is an error, so a misspelled message never becomes a
+private one. When a second system needs the message, define it in the registry
+and run `intropy sys update --message order-validated`: the system pins it, and
+the command names the hand-written contract to delete.
+
+### Where the registry is read
+
+`message list`, `message show`, `int create` and `sys update --message` read
+the registry at `--registry-url` or the configured `registryUrl`. To see messages that are
+not published yet, add `--registry-path <folder>`: the registry then answers
+as if it served that folder. A configured `registryPath` is only written to,
+so unpublished edits never pass for published messages. See
+[Configuration](#configuration).
 
 ## Kubernetes manifests (`intropy manifests`)
 
@@ -822,6 +986,20 @@ or `INTROPY_TEMPLATE_REPO`, on `int create`, `sys create`, `template list`,
 `template show`, and the `manifests` commands. Unset, the official library at
 `integrio-intropy/intropy-templates` is used.
 
+Two settings locate the message registry:
+
+```yaml
+registryUrl: https://registry.example.com
+registryPath: ../../dev/acme/integrations/registry
+```
+
+`registryUrl` is the registry that is read and that checks changes; override it with `--registry-url`
+or `INTROPY_REGISTRY_URL`. `registryPath` is a working tree of its content,
+the folder that holds `registry.yaml`, where `message create` and its
+siblings write; override it with `--registry-path` or
+`INTROPY_REGISTRY_PATH`. A relative path in the file is relative to the
+file's folder; in the flag and the environment, to the working directory.
+
 #### Customer contexts
 
 Working across several customers means the settings above change together.
@@ -1161,6 +1339,24 @@ OCI operations use the standard Docker credential chain — log in once with
 `docker login`, `gh auth login` (for `ghcr.io`), or your registry-specific
 tooling, and the CLI will pick up the credentials transparently.
 
+A message registry may require a login of its own:
+
+```sh
+intropy login     # the registry at registryUrl, or --registry-url
+intropy logout
+```
+
+`login` prints a page to open and a code to enter there, on any machine, and
+waits. The registry names the identity provider, so there is nothing else to
+configure; when it trusts several, choose one with `--provider`. The token is
+kept per registry in `~/.config/intropy/credentials.json`, readable by you
+only, and renewed when it expires. Keep that file out of version control and
+backups you share.
+
+In CI, or for an xRegistry server with tokens of its own, set
+`INTROPY_REGISTRY_TOKEN`: it is sent as it is, ahead of any login. A token is
+only ever sent over https, or to this machine.
+
 ## Seeding test files from the dashboard
 
 An extractor's local input is a folder: the host's development definition
@@ -1205,6 +1401,10 @@ cmd/intropy/          Cobra command wiring (one file per command)
 internal/template/    Template download, validation, describe, render
 internal/system/      System-host assembly and C# code generation
 
+internal/authoring/   Client for the message registry's authoring endpoint
+internal/registryauth/ Login and tokens for the message registry
+internal/xregistry/   Reader for the message registry's export document
+
 internal/config/      Per-user configuration (~/.config/intropy/config.yaml)
 internal/command/     Runner seam over exec.CommandContext
 internal/git/         Typed wrapper over the git binary
@@ -1229,7 +1429,7 @@ These codes are stable and safe to gate scripts and CI on.
 - `0` — success
 - `1` — runtime error
 - `2` — usage error (unknown command, missing required flag, bad argument)
-- `127` — a required external binary is missing from `PATH` (`git`, `kustomize`)
+- `127` — a required external binary is missing from `PATH` (`git`, `kustomize`, or `dotnet` for `sys check`)
 - `130` — interrupted (Ctrl-C)
 
 ## Troubleshooting

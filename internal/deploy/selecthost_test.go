@@ -32,7 +32,7 @@ func host(dir, recordedName string) template.ScaffoldEntry {
 
 func TestSelectHostWithOneHostNeedsNoSystem(t *testing.T) {
 	h := host(filepath.Join("domains", "orders", "order-flow", "system-host"), "order-flow")
-	got, err := selectHost([]template.ScaffoldEntry{h}, "", ".")
+	got, err := SelectHost([]template.ScaffoldEntry{h}, "", ".")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestSelectHostRefusesToGuessBetweenSeveral(t *testing.T) {
 		host(filepath.Join("domains", "orders", "order-flow", "system-host"), "order-flow"),
 		host(filepath.Join("domains", "price", "distribution", "system-host"), "distribution"),
 	}
-	_, err := selectHost(hosts, "", "integrations")
+	_, err := SelectHost(hosts, "", "integrations")
 	if err == nil {
 		t.Fatal("expected an error with several hosts and no --system")
 	}
@@ -63,7 +63,7 @@ func TestSelectHostByRecordedName(t *testing.T) {
 		host(filepath.Join("domains", "orders", "order-flow", "system-host"), "order-flow"),
 		host(filepath.Join("domains", "price", "distribution", "system-host"), "distribution"),
 	}
-	got, err := selectHost(hosts, "order-flow", "integrations")
+	got, err := SelectHost(hosts, "order-flow", "integrations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestSelectHostBySystemDirectory(t *testing.T) {
 		host(filepath.Join("domains", "orders", "order-flow", "system-host"), ""),
 		host(filepath.Join("domains", "price", "distribution", "system-host"), ""),
 	}
-	got, err := selectHost(hosts, "distribution", "integrations")
+	got, err := SelectHost(hosts, "distribution", "integrations")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestSelectHostFoldsNameSpellings(t *testing.T) {
 		host(filepath.Join("domains", "price", "distribution", "system-host"), "distribution"),
 	}
 	for _, spelling := range []string{"order-flow", "OrderFlow", "orderFlow", "ORDER-FLOW"} {
-		got, err := selectHost(hosts, spelling, "integrations")
+		got, err := SelectHost(hosts, spelling, "integrations")
 		if err != nil {
 			t.Errorf("%q: %v", spelling, err)
 			continue
@@ -112,7 +112,7 @@ func TestSelectHostUnknownSystemListsWhatExists(t *testing.T) {
 		host(filepath.Join("domains", "orders", "order-flow", "system-host"), "order-flow"),
 		host(filepath.Join("domains", "price", "distribution", "system-host"), "distribution"),
 	}
-	_, err := selectHost(hosts, "no-such-system", "integrations")
+	_, err := SelectHost(hosts, "no-such-system", "integrations")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -127,7 +127,7 @@ func TestSelectHostUnknownSystemListsWhatExists(t *testing.T) {
 // tree segment. Unambiguous, because there is only one system to talk about.
 func TestSelectHostWithOneHostTreatsSystemAsARename(t *testing.T) {
 	h := host(filepath.Join("workspace", "system-host"), "distribution")
-	got, err := selectHost([]template.ScaffoldEntry{h}, "product-distribution", ".")
+	got, err := SelectHost([]template.ScaffoldEntry{h}, "product-distribution", ".")
 	if err != nil {
 		t.Fatalf("a single host should still be selected: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestSelectHostWithOneHostTreatsSystemAsARename(t *testing.T) {
 }
 
 func TestSelectHostWithNoHosts(t *testing.T) {
-	_, err := selectHost(nil, "", "somewhere")
+	_, err := SelectHost(nil, "", "somewhere")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -152,7 +152,7 @@ func TestSelectHostAmbiguousMatch(t *testing.T) {
 		host(filepath.Join("a", "order-flow", "system-host"), "order-flow"),
 		host(filepath.Join("b", "order-flow", "system-host"), "order-flow"),
 	}
-	_, err := selectHost(hosts, "order-flow", "integrations")
+	_, err := SelectHost(hosts, "order-flow", "integrations")
 	if err == nil {
 		t.Fatal("expected an ambiguity error")
 	}

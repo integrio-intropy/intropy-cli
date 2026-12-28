@@ -96,10 +96,17 @@ func parsePublishes(e template.ScaffoldEntry, c *Component) (bool, error) {
 	if channel == "" {
 		channel = message
 	}
+	also, err := template.ReadAlsoPublishes(e)
+	if err != nil {
+		return false, err
+	}
 	c.channel = channel
 	c.Topic = &TopicKey{Name: channel}
 	c.topicContract = contract
 	c.Message = &MessageWiring{Kind: MessagePublish, Name: message, Contract: contract}
+	for _, m := range also {
+		c.AlsoPublishes = append(c.AlsoPublishes, MessageWiring{Kind: MessagePublish, Name: m, Contract: template.PascalCase(m)})
+	}
 	return true, nil
 }
 

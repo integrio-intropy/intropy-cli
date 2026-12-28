@@ -37,7 +37,7 @@ import {
 } from './CreateDrawer'
 import { SeedDrawer } from './SeedDrawer'
 import { SubscriptionEdge, type SubscriptionEdgeData } from './SubscriptionEdge'
-import { topicContracts, topicMessages } from '../topology'
+import { peerLinks, topicContracts, topicMessages, type PeerLink } from '../topology'
 import {
   CloudIcon,
   CycleIcon,
@@ -148,6 +148,15 @@ interface ExtNodeData extends Record<string, unknown> {
   /** Declared port name — the inspector's join key to the topology's
    *  ports[] and messageDocs. */
   port?: string
+  /** Another system on the far end of a registry message: its directory, the
+   *  key a click opens it by, and which end it is. */
+  system?: string
+  role?: PeerLink['role']
+  /** Some message to or from the peer is declared at a different schema
+   *  version on each side. */
+  drift?: boolean
+  /** Tooltip: each message the node stands for, with its version. */
+  detail?: string
 }
 
 interface TopicNodeData extends Record<string, unknown> {
@@ -340,9 +349,9 @@ export function FlowView({ selected, onSelect, theme }: Props) {
   const built = useMemo(
     () =>
       effective
-        ? buildDeclaredGraph(effective, items)
+        ? buildDeclaredGraph(effective, items, topologies)
         : { nodes: [] as Node[], edges: [] as Edge[], ghosts: [] as IntegrationDetail[] },
-    [effective, items],
+    [effective, items, topologies],
   )
 
   // Mark the nodes that offer seeding. A declared extractor (an inbound kind
@@ -648,6 +657,7 @@ export function FlowView({ selected, onSelect, theme }: Props) {
                 setDraft(null)
                 setInspect(null)
               }}
+              onOpenSystem={(path) => setSystem(path === '.' ? WORKSPACE_KEY : path)}
               fitSignal={system ?? ''}
               theme={theme}
             />
@@ -695,6 +705,7 @@ function FlowCanvas({
   onInspect,
   slotMenu,
   onSeed,
+  onOpenSystem,
   fitSignal,
   theme,
 }: {
@@ -705,6 +716,7 @@ function FlowCanvas({
   onInspect: (selection: FlowSelection | null) => void
   slotMenu: SlotMenu
   onSeed: (component: string) => void
+  onOpenSystem: (path: string) => void
   fitSignal: string
   theme: 'light' | 'dark'
 }) {
@@ -728,6 +740,9 @@ function FlowCanvas({
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
           colorMode={theme}
+          // The canvas shows the declared topology and never edits it: a
+          // handle is an anchor, not something to drag a new edge out of.
+          nodesConnectable={false}
           minZoom={0.3}
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, node) => {
@@ -739,6 +754,7 @@ function FlowCanvas({
             if (node.type === 'external') {
               const d = node.data as ExtNodeData
               if (d.port) onInspect({ kind: 'port', name: d.port })
+              if (d.system) onOpenSystem(d.system)
             }
           }}
           onPaneClick={() => onInspect(null)}
@@ -785,10 +801,12 @@ function refName(ref: string): string {
 // the topics they publish/subscribe laid out left-to-right by flow depth
 // inside the boundary, external systems (via ports) outside it. Nothing
 // here is inferred — every node and edge comes straight from the record's
-// inline wiring.
+// inline wiring, or, for the systems on the far end of a registry message,
+// from those systems' own declared topologies (others).
 function buildDeclaredGraph(
   topo: Topology,
   items: IntegrationDetail[],
+  others: Topology[],
 ): { nodes: Node[]; edges: Edge[]; ghosts: IntegrationDetail[] } {
   const comps = topo.components ?? []
 
@@ -1161,6 +1179,79 @@ function buildDeclaredGraph(
     }
   }
 
+  // Systems on the far end of a registry message sit outside the boundary
+  // like ports do: a publisher on the left feeding the topic, a subscriber
+  // on the right rail fed by it. One node per peer and role, one edge per
+  // topic; the node lists the messages it stands for.
+  const leftX = -EXT_W - EXT_GAP
+  const leftYs: number[] = []
+  const leftY = (want: number): number => {
+    let y = want
+    while (leftYs.some((used) => Math.abs(used - y) < EXT_H + EXT_VGAP)) y += EXT_H + EXT_VGAP
+    leftYs.push(y)
+    return y
+  }
+  for (const n of nodes) {
+    if (n.type === 'external' && (n.data as ExtNodeData).direction === 'input') leftYs.push(n.position.y)
+  }
+  const peers = new Map<string, { link: PeerLink; lines: string[]; drift: boolean; topics: Set<string> }>()
+  for (const link of peerLinks(topo, others)) {
+    const tid = topicId(link.pubsub, link.topic)
+    if (!nodeId.has(tid)) continue
+    const key = `peer:${link.role}:${link.path}`
+    const peer = peers.get(key) ?? { link, lines: [], drift: false, topics: new Set<string>() }
+    const drift = link.peerSchema !== link.schema
+    peer.drift ||= drift
+    peer.lines.push(
+      drift
+        ? `${link.message}\n  here ${link.schema}\n  there ${link.peerSchema ?? 'no pin'}`
+        : `${link.message} @ ${link.schema}`,
+    )
+    peer.topics.add(tid)
+    peers.set(key, peer)
+  }
+  for (const [id, { link, lines, drift, topics }] of peers) {
+    const topicNode = nodes.find((n) => n.id === [...topics][0])
+    const want = (topicNode?.position.y ?? contentTop) + (INFRA_H - EXT_H) / 2
+    const subscriber = link.role === 'subscribes'
+    pushExternal(
+      id,
+      {
+        name: link.system,
+        type: 'system',
+        system: link.path,
+        role: link.role,
+        drift,
+        detail: lines.join('\n'),
+      },
+      subscriber ? railX : leftX,
+      subscriber ? railY(want) : leftY(want),
+    )
+    for (const tid of topics) {
+      edges.push(
+        subscriber
+          ? {
+              id: `e:${id}:${tid}`,
+              source: tid,
+              sourceHandle: 'out',
+              target: id,
+              targetHandle: 'in',
+              markerEnd: { type: MarkerType.ArrowClosed },
+              className: `rf-edge-ext rf-edge-peer${drift ? ' drift' : ''}`,
+            }
+          : {
+              id: `e:${id}:${tid}`,
+              source: id,
+              sourceHandle: 'out',
+              target: tid,
+              targetHandle: 'in',
+              markerEnd: { type: MarkerType.ArrowClosed },
+              className: `rf-edge-ext rf-edge-peer${drift ? ' drift' : ''}`,
+            },
+      )
+    }
+  }
+
   return { nodes, edges, ghosts }
 }
 
@@ -1379,12 +1470,23 @@ function TopicNode({ data }: NodeProps) {
 }
 
 function ExternalNode({ data }: NodeProps) {
-  const { name, type, direction } = data as ExtNodeData
+  const { name, type, direction, role, drift, detail } = data as ExtNodeData
   const isDisk = /localstorage|localfile|disk|file/i.test(type)
-  const Icon = isDisk ? HardDriveIcon : CloudIcon
-  const kind = direction === 'input' ? 'source' : isDisk ? 'disk' : 'external'
+  const Icon = role ? HubIcon : isDisk ? HardDriveIcon : CloudIcon
+  const kind = role
+    ? role === 'subscribes'
+      ? 'subscriber'
+      : 'publisher'
+    : direction === 'input'
+      ? 'source'
+      : isDisk
+        ? 'disk'
+        : 'external'
+  const title = role
+    ? `${name} ${role} — click to open it${drift ? '\nschema versions differ' : ''}\n${detail ?? ''}`
+    : undefined
   return (
-    <div className="rf-ext">
+    <div className={`rf-ext${role ? ' peer' : ''}${drift ? ' drift' : ''}`} title={title}>
       <Handle type="target" position={Position.Left} id="in" />
       <Handle type="target" position={Position.Top} id="top" />
       <Handle type="source" position={Position.Right} id="out" />

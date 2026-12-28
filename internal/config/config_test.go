@@ -643,3 +643,90 @@ func TestRequireRegistryURL(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveAtriumURLPrecedence(t *testing.T) {
+	cfg := Config{
+		AtriumURL:      "https://atrium.from-file.example.com",
+		CurrentContext: "acme",
+		Contexts:       map[string]Context{"acme": {AtriumURL: "https://atrium.from-context.example.com"}},
+	}
+	t.Setenv(EnvAtriumURL, "")
+	if got := cfg.Resolve(Flags{}).AtriumURL; got != "https://atrium.from-context.example.com" {
+		t.Errorf("AtriumURL = %q, want the context value", got)
+	}
+	t.Setenv(EnvAtriumURL, "https://atrium.from-env.example.com")
+	if got := cfg.Resolve(Flags{}).AtriumURL; got != "https://atrium.from-env.example.com" {
+		t.Errorf("AtriumURL = %q, want the env value", got)
+	}
+	if got := cfg.Resolve(Flags{AtriumURL: "https://atrium.from-flag.example.com"}).AtriumURL; got != "https://atrium.from-flag.example.com" {
+		t.Errorf("AtriumURL = %q, want the flag value", got)
+	}
+}
+
+func TestRequireAtriumURLNamesEverySource(t *testing.T) {
+	withConfigDir(t)
+	_, err := (Config{}).RequireAtriumURL()
+	if err == nil {
+		t.Fatal("want an error when no Atrium URL is configured")
+	}
+	for _, want := range []string{"--atrium-url", EnvAtriumURL, "atriumUrl"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+}
+
+func TestResolveRegistryPathPrecedence(t *testing.T) {
+	cfg := Config{RegistryPath: "/file", CurrentContext: "acme", Contexts: map[string]Context{"acme": {RegistryPath: "/context"}}}
+	t.Setenv(EnvRegistryPath, "")
+	if got := (Config{RegistryPath: "/file"}).Resolve(Flags{}).RegistryPath; got != "/file" {
+		t.Errorf("RegistryPath = %q, want the file value", got)
+	}
+	if got := cfg.Resolve(Flags{}).RegistryPath; got != "/context" {
+		t.Errorf("RegistryPath = %q, want the context value", got)
+	}
+	t.Setenv(EnvRegistryPath, "env")
+	if got := cfg.Resolve(Flags{}).RegistryPath; got != "env" {
+		t.Errorf("RegistryPath = %q, want the env value as written", got)
+	}
+	if got := cfg.Resolve(Flags{RegistryPath: "flag"}).RegistryPath; got != "flag" {
+		t.Errorf("RegistryPath = %q, want the flag value as written", got)
+	}
+}
+
+// The command runs from any directory, so a relative path in the file can
+// only mean relative to the file.
+func TestLoadResolvesRegistryPathAgainstTheFile(t *testing.T) {
+	path := withConfigDir(t)
+	writeConfig(t, path, "registryPath: content/registry\ncontexts:\n  acme:\n    registryPath: ../acme\n  abs:\n    registryPath: /srv/registry\n  none: {}\n")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	for what, c := range map[string][2]string{
+		"top level": {cfg.RegistryPath, filepath.Join(dir, "content", "registry")},
+		"acme":      {cfg.Contexts["acme"].RegistryPath, filepath.Join(filepath.Dir(dir), "acme")},
+		"abs":       {cfg.Contexts["abs"].RegistryPath, "/srv/registry"},
+		"none":      {cfg.Contexts["none"].RegistryPath, ""},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%s: RegistryPath = %q, want %q", what, c[0], c[1])
+		}
+	}
+}
+
+func TestRequireRegistryPath(t *testing.T) {
+	if got, err := (Config{RegistryPath: "content"}).RequireRegistryPath(); err != nil || got != "content" {
+		t.Errorf("RequireRegistryPath() = %q, %v", got, err)
+	}
+	_, err := Config{}.RequireRegistryPath()
+	if err == nil {
+		t.Fatal("RequireRegistryPath() with no value should fail")
+	}
+	for _, want := range []string{"--registry-path", EnvRegistryPath, "registryPath"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err, want)
+		}
+	}
+}

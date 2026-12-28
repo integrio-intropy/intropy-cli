@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/huandu/xstrings"
 	"github.com/integrio-intropy/intropy-cli/internal/config"
@@ -25,7 +27,50 @@ type createFlags struct {
 	force           bool
 	noInput         bool
 	subscribe       string
-	publishes       string
+	// publishes are the messages the component publishes: the first types
+	// its pipeline, the rest it also publishes on the same topic.
+	publishes []string
+	// local declares the messages private to the system.
+	local                     bool
+	registryURL, registryPath string
+}
+
+// messageRefs parses the messages the component uses, the one its pipeline
+// is typed by first, and their direction.
+func (f createFlags) messageRefs() ([]messageRef, string, error) {
+	flag, values, direction := "--publishes", f.publishes, template.MessageDirectionPublish
+	if f.subscribe != "" {
+		if len(values) > 0 {
+			return nil, "", newUsageErrorf("cannot combine --subscribes with --publishes (one component is one direction)")
+		}
+		flag, values, direction = "--subscribes", []string{f.subscribe}, template.MessageDirectionSubscribe
+	}
+	if f.local && len(values) == 0 {
+		return nil, "", newUsageErrorf("--local needs --publishes or --subscribes: it declares their messages private to the system")
+	}
+	refs := make([]messageRef, len(values))
+	for i, v := range values {
+		ref, err := parseMessageRef(flag, v)
+		if err != nil {
+			return nil, "", err
+		}
+		refs[i] = ref
+	}
+	return refs, direction, nil
+}
+
+// messageOptions are refs as the template flow takes them.
+func messageOptions(refs []messageRef, direction string) (subscribe, publish string, also []string) {
+	if len(refs) == 0 {
+		return "", "", nil
+	}
+	if direction == template.MessageDirectionSubscribe {
+		return refs[0].name, "", nil
+	}
+	for _, r := range refs[1:] {
+		also = append(also, r.name)
+	}
+	return "", refs[0].name, also
 }
 
 var intCreateFlags createFlags
@@ -33,8 +78,12 @@ var intCreateFlags createFlags
 var intCreateCmd = &cobra.Command{
 	Use:   "create <template>",
 	Short: "Create a new integration",
-	Long:  "Scaffold a new integration from the official Intropy template library. The positional argument selects which template subdirectory to render (e.g. 'hello-world'). Use --subscribes with message-capable consuming templates, or --publishes with producing templates, to write the scaffold record's scalar message wiring.",
-	Args:  usageArgs(cobra.ExactArgs(1)),
+	Long: "Scaffold a new integration from the official Intropy template library. The positional argument selects which template subdirectory to render (e.g. 'hello-world'). Use --subscribes with message-capable consuming templates, or --publishes with producing templates, to write the scaffold record's scalar message wiring.\n\n" +
+		"A message the system already pins or declares is used as it is, without reading the registry. Otherwise it comes from the registry: its default schema version, or <message>@<version>, is pinned in the contracts project's contracts.lock.json, and the schema stored beside it. " +
+		"A message the registry does not hold fails; --local declares one private to the system instead, with a hand-written contract. " +
+		"A registry message's topic is the id of its message group, unless --set topic=<topic> names another. " +
+		"--registry-path pins from a content folder, as the registry would serve it.",
+	Args: usageArgs(cobra.ExactArgs(1)),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		sets, err := template.ParseSets(intCreateFlags.sets)
 		if err != nil {
@@ -60,9 +109,11 @@ var intCreateCmd = &cobra.Command{
 			return err
 		}
 		stderr := cmd.ErrOrStderr()
-		if intCreateFlags.subscribe != "" && intCreateFlags.publishes != "" {
-			return newUsageErrorf("cannot combine --subscribes with --publishes (one component is one direction)")
+		refs, direction, err := intCreateFlags.messageRefs()
+		if err != nil {
+			return err
 		}
+		subscribe, publish, also := messageOptions(refs, direction)
 		if skipOutDir {
 			out, err := deriveOutDir(cmd.Context(), template.CreateOptions{
 				Template:         args[0],
@@ -76,8 +127,9 @@ var intCreateCmd = &cobra.Command{
 				UserAgent:        userAgent(),
 				Owner:            owner,
 				Repo:             repo,
-				SubscribeMessage: intCreateFlags.subscribe,
-				PublishesMessage: intCreateFlags.publishes,
+				SubscribeMessage: subscribe,
+				PublishesMessage: publish,
+				AlsoPublishes:    also,
 			})
 			if err != nil {
 				return usageIfMessageGateError(err)
@@ -91,7 +143,37 @@ var intCreateCmd = &cobra.Command{
 		seedOrganization(facts)
 		ctx, cancel := commandContext(cmd)
 		defer cancel()
-		if err := template.Create(ctx, template.CreateOptions{
+		resolver := &messageResolver{
+			stderr:    stderr,
+			systemDir: workspaceRootOf(outputDir),
+			facts:     facts,
+			source:    newPinSource(intCreateFlags.registryPath, intCreateFlags.registryURL),
+			local:     intCreateFlags.local,
+			now:       time.Now(),
+		}
+		var origin *messageOrigin
+		var origins []*messageOrigin
+		for i, ref := range refs {
+			contract := ""
+			if i == 0 {
+				contract, _ = sets[template.KeyPayloadType].(string)
+			}
+			o, err := resolver.resolve(ctx, ref, direction, contract)
+			if err != nil {
+				return err
+			}
+			origins = append(origins, o)
+			origin = origins[0]
+		}
+		fixed, err := origin.fixedValues(sets)
+		if err != nil {
+			return err
+		}
+		var defaults map[string]any
+		if topic := resolver.defaultTopic(origin); topic != "" {
+			defaults = map[string]any{template.KeyTopic: topic}
+		}
+		created, err := template.Create(ctx, template.CreateOptions{
 			Template:         args[0],
 			OutputDir:        outputDir,
 			Version:          intCreateFlags.templateVersion,
@@ -107,11 +189,26 @@ var intCreateCmd = &cobra.Command{
 			Owner:            owner,
 			Repo:             repo,
 			Facts:            facts,
-			SubscribeMessage: intCreateFlags.subscribe,
-			PublishesMessage: intCreateFlags.publishes,
-		}); err != nil {
+			SubscribeMessage: subscribe,
+			PublishesMessage: publish,
+			AlsoPublishes:    also,
+			RenderValues:     origin.renderValues(),
+			FixedValues:      fixed,
+			Defaults:         defaults,
+			OnManifest:       refuseChannel(sets),
+		})
+		if err != nil {
 			return usageIfMessageGateError(err)
 		}
+		// After the component, so a create that fails leaves no pin behind.
+		if err := resolver.writePins(origins); err != nil {
+			return fmt.Errorf("the component is created, but its messages are not pinned: %w", err)
+		}
+		if slices.ContainsFunc(origins, func(o *messageOrigin) bool { return o.pin != nil }) {
+			warnUnpublished(stderr, intCreateFlags.registryPath)
+		}
+		topic, _ := created.Values[template.KeyChannel].(string)
+		reportTopic(stderr, origins, topic)
 		return nil
 	},
 }
@@ -199,7 +296,11 @@ func init() {
 	// scripts keep working while they move to --subscribes.
 	f.StringVar(&intCreateFlags.subscribe, "subscribe", "", flagUsageSubscribe)
 	_ = f.MarkDeprecated("subscribe", "use --subscribes instead")
-	f.StringVar(&intCreateFlags.publishes, "publishes", "", flagUsagePublishes)
+	f.StringArrayVar(&intCreateFlags.publishes, "publishes", nil, flagUsagePublishes)
+	f.BoolVar(&intCreateFlags.local, "local", false, "declare the messages private to this system instead of pinning them from the registry")
+	f.StringVar(&intCreateFlags.registryURL, "registry-url", "", flagUsageRegistryURL)
+	f.StringVar(&intCreateFlags.registryPath, "registry-path", "", flagUsageReadRegistryPath)
+	_ = intCreateCmd.MarkFlagDirname("registry-path")
 	intCmd.AddCommand(intCreateCmd)
 }
 
@@ -210,7 +311,8 @@ func usageIfMessageGateError(err error) error {
 		errors.Is(err, template.ErrSubscribeMessageConflict) ||
 		errors.Is(err, template.ErrMessageParameterConflict) ||
 		errors.Is(err, template.ErrMessageDirection) ||
-		errors.Is(err, template.ErrMessageFlagsExclusive) {
+		errors.Is(err, template.ErrMessageFlagsExclusive) ||
+		errors.Is(err, template.ErrNoAlsoPublishes) {
 		return newUsageErrorf("%v", err)
 	}
 	return err

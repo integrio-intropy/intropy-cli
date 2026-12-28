@@ -2,6 +2,7 @@ package topology
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 )
 
@@ -9,8 +10,12 @@ import (
 // CloudEvent type), its contract, the channel it travels and the components
 // on each end.
 type Message struct {
-	Name        string   `json:"name"`
-	Contract    string   `json:"contract,omitempty"`
+	Name     string `json:"name"`
+	Contract string `json:"contract,omitempty"`
+	// Schema is the registry schema version the system pins for the
+	// message, as a root-relative xid; empty for a message the registry
+	// does not define (ADR 0017 of the topology library).
+	Schema      string   `json:"schema,omitempty"`
 	Channel     Channel  `json:"channel"`
 	Publishers  []string `json:"publishers,omitempty"`
 	Subscribers []string `json:"subscribers,omitempty"`
@@ -41,6 +46,20 @@ func (t *Topology) Messages() []Message {
 		out = append(out, g.Messages...)
 	}
 	return out
+}
+
+// DecodeMessages is Messages for a caller that gives a verdict: a group it
+// cannot decode is an error, because skipping it would hide its messages.
+func (t *Topology) DecodeMessages() ([]Message, error) {
+	var out []Message
+	for i, raw := range t.MessageGroups {
+		var g messageGroup
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return nil, fmt.Errorf("messagegroups[%d]: %w", i, err)
+		}
+		out = append(out, g.Messages...)
+	}
+	return out, nil
 }
 
 // Message returns the declared message named name, if there is one.

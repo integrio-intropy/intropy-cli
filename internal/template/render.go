@@ -137,6 +137,10 @@ type RenderUpdateOptions struct {
 	// Force turns a conflict into an update: the differing file is
 	// overwritten.
 	Force bool
+	// SkipConflicts writes the other files even when some conflict, for a
+	// caller that only fills in what is absent. Without it, one conflict
+	// means nothing is written.
+	SkipConflicts bool
 	// DryRun computes outcomes without persisting anything.
 	DryRun bool
 	// Baseline, when set, is the value set the destination was last
@@ -151,12 +155,12 @@ type RenderUpdateOptions struct {
 // unconditional overwrite: rendering produces bytes first, then each file is
 // classified against the destination — absent is created, identical to the
 // merged render is unchanged, identical to the baseline render is updated,
-// and anything else is a conflict (or, with Force, an update). Nothing is
-// written on dry-run, and nothing is written past the first conflict without
-// Force, so a caller can refuse a divergent tree without leaving a partial
-// render behind. The destination is not subjected to the create flow's
-// non-empty refusal: updating means rendering into a directory that already
-// holds a project.
+// and anything else is a conflict (or, with Force, an update). Every file is
+// classified before any is written: nothing is written on dry-run, on a render
+// error, or when a file conflicts (unless SkipConflicts), so a caller can
+// refuse a divergent tree without leaving a partial render behind. The
+// destination is not subjected to the create flow's non-empty refusal:
+// updating means rendering into a directory that already holds a project.
 func RenderUpdate(srcDir, destDir string, values map[string]any, rules []FileRule, opts RenderUpdateOptions) ([]FileOutcome, error) {
 	filter := newSkeletonFilter(rules, values)
 	var baseFilter *skeletonFilter
@@ -164,6 +168,9 @@ func RenderUpdate(srcDir, destDir string, values map[string]any, rules []FileRul
 		baseFilter = newSkeletonFilter(rules, opts.Baseline)
 	}
 	var outcomes []FileOutcome
+	var dirs []string
+	var writes []pendingWrite
+	conflicted := false
 	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -199,16 +206,22 @@ func RenderUpdate(srcDir, destDir string, values map[string]any, rules []FileRul
 			outRel := filepath.ToSlash(strings.TrimSuffix(renderedRel, tmplSuffix))
 			target := filepath.Join(destDir, filepath.FromSlash(outRel))
 			if d.IsDir() {
-				if !opts.DryRun {
-					if err := os.MkdirAll(target, 0o755); err != nil {
-						return err
-					}
-				}
+				dirs = append(dirs, target)
 				continue
 			}
-			outcome, err := updateFile(path, rel, renderedRel, target, v, baseFilter, opts)
+			outcome, content, err := classifyFile(path, rel, renderedRel, target, v, baseFilter, opts.Force)
 			if err != nil {
 				return err
+			}
+			switch outcome {
+			case OutcomeConflict:
+				conflicted = true
+			case OutcomeCreated, OutcomeUpdated:
+				info, err := os.Stat(path)
+				if err != nil {
+					return err
+				}
+				writes = append(writes, pendingWrite{target: target, mode: info.Mode().Perm(), content: content})
 			}
 			outcomes = append(outcomes, FileOutcome{Path: outRel, Outcome: outcome})
 		}
@@ -217,16 +230,39 @@ func RenderUpdate(srcDir, destDir string, values map[string]any, rules []FileRul
 	if err != nil {
 		return nil, err
 	}
+	if opts.DryRun || (conflicted && !opts.SkipConflicts) {
+		return outcomes, nil
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	for _, w := range writes {
+		if err := writeAtomically(w.target, w.mode, func(out io.Writer) error {
+			_, err := out.Write(w.content)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	return outcomes, nil
 }
 
-// updateFile classifies one rendered destination file and writes it unless
-// it is unchanged, conflicting, or the run is dry.
-func updateFile(path, rel, renderedRel, target string, values map[string]any, baseFilter *skeletonFilter,
-	opts RenderUpdateOptions) (FileOutcomeKind, error) {
+// pendingWrite is a file an update render decided to write.
+type pendingWrite struct {
+	target  string
+	mode    os.FileMode
+	content []byte
+}
+
+// classifyFile decides one rendered destination file's outcome and returns
+// the bytes it renders to. It writes nothing.
+func classifyFile(path, rel, renderedRel, target string, values map[string]any, baseFilter *skeletonFilter,
+	force bool) (FileOutcomeKind, []byte, error) {
 	merged, err := renderFileBytes(path, renderedRel, values)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// A baseline render that fails (an older record missing a value the
 	// template needs) is unknown, not an error: the strict comparison
@@ -234,32 +270,20 @@ func updateFile(path, rel, renderedRel, target string, values map[string]any, ba
 	baseline, baselineKnown := baselineBytes(path, rel, renderedRel, baseFilter)
 	existing, err := os.ReadFile(target)
 	if err != nil && !os.IsNotExist(err) {
-		return "", err
+		return "", nil, err
 	}
-	var outcome FileOutcomeKind
 	switch {
 	case err != nil:
-		outcome = OutcomeCreated
+		return OutcomeCreated, merged, nil
 	case bytes.Equal(existing, merged):
-		outcome = OutcomeUnchanged
+		return OutcomeUnchanged, merged, nil
 	case baselineKnown && bytes.Equal(existing, baseline):
-		outcome = OutcomeUpdated
-	case !opts.Force:
-		outcome = OutcomeConflict
+		return OutcomeUpdated, merged, nil
+	case !force:
+		return OutcomeConflict, merged, nil
 	default:
-		outcome = OutcomeUpdated
+		return OutcomeUpdated, merged, nil
 	}
-	if outcome == OutcomeUnchanged || outcome == OutcomeConflict || opts.DryRun {
-		return outcome, nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	return outcome, writeAtomically(target, info.Mode().Perm(), func(w io.Writer) error {
-		_, err := w.Write(merged)
-		return err
-	})
 }
 
 // baselineBytes renders the baseline's version of one destination file: the

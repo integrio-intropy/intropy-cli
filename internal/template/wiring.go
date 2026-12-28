@@ -37,10 +37,23 @@ const (
 	KeyProjectName  = "projectName"
 	KeySystemClass  = "systemClass"
 
+	// KeyPayloadType is the C# type a component's message deserializes to,
+	// as the template library records it.
+	KeyPayloadType = "payloadType"
+
+	// KeySchema is a host message's pinned registry schema version xid.
+	KeySchema = "schema"
+
 	// The scalar message wiring keys. A producing block records publishes; a
 	// consuming block records subscribes. The value is the message identity.
 	KeyPublishes  = "publishes"
 	KeySubscribes = "subscribes"
+
+	// KeyAlsoPublishes lists the other messages a producing block publishes,
+	// on the topic it publishes its publishes message on. The pipeline is
+	// typed by publishes; the block's own code decides which message an item
+	// is. A record without the key publishes the one message.
+	KeyAlsoPublishes = "alsoPublishes"
 
 	// The routed subscription keys. A consuming block that routes several
 	// messages records routes — a list of {message, when?}, in the order the
@@ -121,6 +134,37 @@ func SoftValue(values map[string]any, key string) (string, bool) {
 // and payload type derive from it during system assembly.
 func ReadPublishesMessage(e ScaffoldEntry) (string, error) {
 	return RecordValue(e, KeyPublishes)
+}
+
+// ReadAlsoPublishes strictly reads the other messages a producing record
+// publishes: a list of message names, none twice and none its publishes
+// message. A record without the key, or with an empty list, publishes only
+// its publishes message.
+func ReadAlsoPublishes(e ScaffoldEntry) ([]string, error) {
+	raw, ok := e.Values[KeyAlsoPublishes]
+	if !ok || raw == nil {
+		return nil, nil
+	}
+	record := filepath.Join(e.Path, filepath.FromSlash(ScaffoldRelPath))
+	list, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: values.%s must be a list of message names", record, KeyAlsoPublishes)
+	}
+	publishes, _ := SoftValue(e.Values, KeyPublishes)
+	seen := map[string]bool{publishes: true}
+	out := make([]string, 0, len(list))
+	for i, item := range list {
+		message, _ := item.(string)
+		if message == "" {
+			return nil, fmt.Errorf("%s: values.%s[%d] must be a message name", record, KeyAlsoPublishes, i)
+		}
+		if seen[message] {
+			return nil, fmt.Errorf("%s: values.%s names %q twice, or names the publishes message; list each other message once", record, KeyAlsoPublishes, message)
+		}
+		seen[message] = true
+		out = append(out, message)
+	}
+	return out, nil
 }
 
 // ReadSubscribesMessage strictly reads the scalar subscribes value from a

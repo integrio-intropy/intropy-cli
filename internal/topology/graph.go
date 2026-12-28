@@ -26,6 +26,24 @@ const stderrTailBytes = 2048
 // Callers should say what they are doing before calling: on a cold project this
 // can take minutes, and a silent wait that long reads as a hang.
 func RunGraph(ctx context.Context, hostDir string) (*Topology, error) {
+	// --development asks the host to include its development section (local
+	// file resolutions for ports). The verb parses args by presence, so a
+	// host built against an Intropy.Topology that predates the flag simply
+	// ignores it and emits no section.
+	t, _, err := runGraph(ctx, hostDir, "--development")
+	return t, err
+}
+
+// RunGraphRecord executes the graph verb for a record to hand to someone else,
+// and returns the bytes the host printed alongside the decoded record.
+//
+// Deliberately without --development: that section holds paths on this
+// machine, which mean nothing to another reader and should not leave it.
+func RunGraphRecord(ctx context.Context, hostDir string) (*Topology, []byte, error) {
+	return runGraph(ctx, hostDir)
+}
+
+func runGraph(ctx context.Context, hostDir string, verbArgs ...string) (*Topology, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, GraphTimeout)
 	defer cancel()
 
@@ -33,26 +51,24 @@ func RunGraph(ctx context.Context, hostDir string) (*Topology, error) {
 	var buildOut bytes.Buffer
 	build.Stdout, build.Stderr = &buildOut, &buildOut
 	if err := build.Run(); err != nil {
-		return nil, fmt.Errorf("build failed: %w%s", err, tail(buildOut.Bytes()))
+		return nil, nil, fmt.Errorf("build failed: %w%s", err, tail(buildOut.Bytes()))
 	}
 
-	// --development asks the host to include its development section (local
-	// file resolutions for ports). The verb parses args by presence, so a
-	// host built against an Intropy.Topology that predates the flag simply
-	// ignores it and emits no section.
-	cmd := exec.CommandContext(ctx, "dotnet", "run", "--no-build", "--no-launch-profile", "--project", hostDir, "--", "graph", "--development")
+	args := append([]string{"run", "--no-build", "--no-launch-profile", "--project", hostDir, "--", "graph"}, verbArgs...)
+	cmd := exec.CommandContext(ctx, "dotnet", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("graph verb failed: %w%s", err, tail(stderr.Bytes()))
+		return nil, nil, fmt.Errorf("graph verb failed: %w%s", err, tail(stderr.Bytes()))
 	}
-	t, err := Decode(&stdout)
+	raw := bytes.TrimSpace(stdout.Bytes())
+	t, err := Decode(bytes.NewReader(raw))
 	if err != nil {
 		// The stdout tail, not stderr: a decode failure means the verb printed
 		// something other than the record, and that something is the evidence.
-		return nil, fmt.Errorf("%w%s", err, tail(stdout.Bytes()))
+		return nil, nil, fmt.Errorf("%w%s", err, tail(raw))
 	}
-	return t, nil
+	return t, raw, nil
 }
 
 // tail formats the last stderrTailBytes of a command stream for inclusion in an

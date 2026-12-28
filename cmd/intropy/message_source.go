@@ -23,8 +23,8 @@ const (
 // one group. Resolution failures that block wiring (an ambiguous or
 // unreachable subscription channel) do not block listing: the table shows
 // the channels it can see.
-func registryMessages(ctx context.Context, client *xregistry.Client, group string) ([]MessageEntry, error) {
-	doc, err := client.Export(ctx)
+func registryMessages(ctx context.Context, reader xregistry.Reader, group string) ([]MessageEntry, error) {
+	doc, err := reader.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -47,23 +47,7 @@ func registryMessages(ctx context.Context, client *xregistry.Client, group strin
 			if def == nil {
 				continue
 			}
-			e := MessageEntry{
-				Message:  m.ID,
-				Source:   messageSourceRegistry,
-				Group:    gid,
-				Type:     envelopeType(def),
-				Envelope: def.Envelope,
-				Channels: producerChannels(doc, gid),
-			}
-			if def.DataSchemaXID != "" {
-				e.DataSchema = def.DataSchemaXID
-				e.DataSchemaName = schemaName(def.DataSchemaXID)
-				if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-					e.DataSchemaURL = joinURL(client.BaseURL(), xid)
-				}
-			}
-			e.EnvelopeMeta = envelopeMetadata(def)
-			out = append(out, e)
+			out = append(out, registryEntry(doc, reader, gid, m.ID, def))
 		}
 	}
 	return out, nil
@@ -71,8 +55,8 @@ func registryMessages(ctx context.Context, client *xregistry.Client, group strin
 
 // registryMessage finds exactly one message by reference — bare message id
 // or /messagegroups/<gid>/messages/<mid> xid — for `message show`.
-func registryMessage(ctx context.Context, client *xregistry.Client, ref string) (*MessageEntry, error) {
-	doc, err := client.Export(ctx)
+func registryMessage(ctx context.Context, reader xregistry.Reader, ref string) (*MessageEntry, error) {
+	doc, err := reader.Export(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -84,23 +68,40 @@ func registryMessage(ctx context.Context, client *xregistry.Client, ref string) 
 	if def == nil {
 		return nil, fmt.Errorf("message %q in group %s carries no definition attributes", ref, group.ID)
 	}
-	e := &MessageEntry{
-		Message:  msg.ID,
-		Source:   messageSourceRegistry,
-		Group:    group.ID,
-		Type:     envelopeType(def),
-		Envelope: def.Envelope,
-		Channels: producerChannels(doc, group.ID),
+	e := registryEntry(doc, reader, group.ID, msg.ID, def)
+	return &e, nil
+}
+
+// registryEntry is one registry message in the shared shape.
+func registryEntry(doc *xregistry.Export, reader xregistry.Reader, gid, mid string, def *xregistry.MessageVersion) MessageEntry {
+	e := MessageEntry{
+		Message:      mid,
+		Source:       messageSourceRegistry,
+		Registry:     reader.Source(),
+		Group:        gid,
+		Description:  def.Description,
+		Type:         envelopeType(def),
+		Labels:       def.Labels,
+		Envelope:     def.Envelope,
+		Channels:     producerChannels(doc, gid),
+		Format:       def.DataSchemaFormat,
+		Deprecated:   def.Deprecated,
+		EnvelopeMeta: envelopeMetadata(def),
 	}
 	if def.DataSchemaXID != "" {
 		e.DataSchema = def.DataSchemaXID
 		e.DataSchemaName = schemaName(def.DataSchemaXID)
-		if xid, err := xregistry.DefaultSchemaVersionXID(doc, def.DataSchemaXID); err == nil {
-			e.DataSchemaURL = joinURL(client.BaseURL(), xid)
+		if v, err := xregistry.DefaultSchemaVersion(doc, def.DataSchemaXID); err == nil {
+			e.DataSchemaURL = reader.URL(v.XID)
+			if v.Format != "" {
+				e.Format = v.Format
+			}
+		}
+		for _, v := range xregistry.SchemaVersions(doc, def.DataSchemaXID) {
+			e.Versions = append(e.Versions, schemaVersionEntry{Version: v.VersionID, Default: v.IsDefault, Deprecated: v.Deprecated})
 		}
 	}
-	e.EnvelopeMeta = envelopeMetadata(def)
-	return e, nil
+	return e
 }
 
 func sortedMessageIDs(g xregistry.MessageGroup) []string {
@@ -182,9 +183,4 @@ func schemaName(xid string) string {
 		return rest
 	}
 	return xid
-}
-
-// joinURL joins the registry base URL with a root-relative xid.
-func joinURL(base, xid string) string {
-	return strings.TrimSuffix(base, "/") + xid
 }

@@ -2499,3 +2499,29 @@ body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+
+/* Another system on the far end of a registry message: an external that
+   opens that system's own view, flagged when the two sides pin different
+   schema versions of a message. */
+.rf-ext.peer {
+  cursor: pointer;
+  border-style: solid;
+}
+
+.rf-ext.peer:hover {
+  border-color: var(--text-muted);
+}
+
+.rf-ext.drift {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.rf-ext.drift .rf-ext-kind::after {
+  content: ' · schema differs';
+  color: var(--danger);
+}
+
+.flow-canvas .rf-edge-peer.drift path {
+  stroke: var(--danger);
+}

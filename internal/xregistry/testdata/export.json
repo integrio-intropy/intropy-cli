@@ -1,0 +1,263 @@
+{
+  "specversion": "1.0-rc4",
+  "registryid": "test",
+  "messagegroups": {
+    "io.example.product": {
+      "messagegroupid": "io.example.product",
+      "messages": {
+        "io.example.product.export": {
+          "messageid": "io.example.product.export",
+          "xid": "/messagegroups/io.example.product/messages/io.example.product.export",
+          "versions": {
+            "1": {
+              "messageid": "io.example.product.export",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.product/messages/io.example.product.export/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.product.export",
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "dataschemaxid": "/schemagroups/io.example.product/schemas/product-export.v1"
+            }
+          }
+        },
+        "io.example.product.updated": {
+          "messageid": "io.example.product.updated",
+          "xid": "/messagegroups/io.example.product/messages/io.example.product.updated",
+          "versions": {
+            "1": {
+              "messageid": "io.example.product.updated",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.product/messages/io.example.product.updated/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.product.updated",
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "dataschemaxid": "/schemagroups/io.example.product/schemas/product-updated.v1",
+              "deprecated": {
+                "effective": "2026-01-01T00:00:00Z",
+                "removal": "2099-01-01T00:00:00Z",
+                "alternative": "/messagegroups/io.example.product/messages/io.example.product.export"
+              }
+            }
+          }
+        },
+        "io.example.product.legacy": {
+          "messageid": "io.example.product.legacy",
+          "xid": "/messagegroups/io.example.product/messages/io.example.product.legacy",
+          "versions": {
+            "1": {
+              "messageid": "io.example.product.legacy",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.product/messages/io.example.product.legacy/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.product.legacy",
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "dataschemaxid": "/schemagroups/io.example.product/schemas/product-export.v1",
+              "deprecated": {
+                "effective": "2020-01-01T00:00:00Z",
+                "removal": "2021-01-01T00:00:00Z"
+              }
+            }
+          }
+        },
+        "io.example.product.unschematized": {
+          "messageid": "io.example.product.unschematized",
+          "xid": "/messagegroups/io.example.product/messages/io.example.product.unschematized",
+          "versions": {
+            "1": {
+              "messageid": "io.example.product.unschematized",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.product/messages/io.example.product.unschematized/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.product.unschematized",
+                  "type": "string",
+                  "required": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "io.example.edi": {
+      "messagegroupid": "io.example.edi",
+      "messages": {
+        "io.example.edi.order.received": {
+          "messageid": "io.example.edi.order.received",
+          "xid": "/messagegroups/io.example.edi/messages/io.example.edi.order.received",
+          "versions": {
+            "1": {
+              "messageid": "io.example.edi.order.received",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.edi/messages/io.example.edi.order.received/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.edi.order.received",
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "dataschemaxid": "/schemagroups/edi/schemas/order.v1"
+            }
+          }
+        },
+        "io.example.edi.order.amended": {
+          "messageid": "io.example.edi.order.amended",
+          "xid": "/messagegroups/io.example.edi/messages/io.example.edi.order.amended",
+          "versions": {
+            "1": {
+              "messageid": "io.example.edi.order.amended",
+              "versionid": "1",
+              "xid": "/messagegroups/io.example.edi/messages/io.example.edi.order.amended/versions/1",
+              "isdefault": true,
+              "envelope": "CloudEvents/1.0",
+              "envelopemetadata": {
+                "type": {
+                  "value": "io.example.edi.order.amended",
+                  "type": "string",
+                  "required": true
+                }
+              },
+              "dataschemaxid": "/schemagroups/edi/schemas/order-amended.v1"
+            }
+          }
+        }
+      }
+    }
+  },
+  "schemagroups": {
+    "io.example.product": {
+      "schemagroupid": "io.example.product",
+      "schemas": {
+        "product-export.v1": {
+          "schemaid": "product-export.v1",
+          "versions": {
+            "1": {
+              "schemaid": "product-export.v1",
+              "versionid": "1",
+              "xid": "/schemagroups/io.example.product/schemas/product-export.v1/versions/1",
+              "isdefault": false,
+              "format": "JsonSchema/draft/2020-12",
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sku": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "2": {
+              "schemaid": "product-export.v1",
+              "versionid": "2",
+              "xid": "/schemagroups/io.example.product/schemas/product-export.v1/versions/2",
+              "isdefault": true,
+              "format": "JsonSchema/draft/2020-12",
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "sku": {
+                    "type": "string"
+                  },
+                  "price": {
+                    "$ref": "/schemagroups/io.example.product/schemas/money.v1/versions/1"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "money.v1": {
+          "schemaid": "money.v1",
+          "versions": {
+            "1": {
+              "schemaid": "money.v1",
+              "versionid": "1",
+              "xid": "/schemagroups/io.example.product/schemas/money.v1/versions/1",
+              "isdefault": true,
+              "format": "JsonSchema/draft/2020-12",
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                  "amount": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "product-updated.v1": {
+          "schemaid": "product-updated.v1",
+          "versions": {
+            "1": {
+              "schemaid": "product-updated.v1",
+              "versionid": "1",
+              "xid": "/schemagroups/io.example.product/schemas/product-updated.v1/versions/1",
+              "isdefault": true,
+              "format": "JsonSchema/draft/2020-12",
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "edi": {
+      "schemagroupid": "edi",
+      "schemas": {
+        "order.v1": {
+          "schemaid": "order.v1",
+          "versions": {
+            "1": {
+              "schemaid": "order.v1",
+              "versionid": "1",
+              "xid": "/schemagroups/edi/schemas/order.v1/versions/1",
+              "isdefault": true,
+              "format": "XSD/1.0",
+              "schemabase64": "PD94bWwgdmVyc2lvbj0iMS4wIj8+Cjx4czpzY2hlbWEgeG1sbnM6eHM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hIj48eHM6ZWxlbWVudCBuYW1lPSJPcmRlciIgdHlwZT0ieHM6c3RyaW5nIi8+PC94czpzY2hlbWE+Cg=="
+            }
+          }
+        },
+        "order-amended.v1": {
+          "schemaid": "order-amended.v1",
+          "versions": {
+            "1": {
+              "schemaid": "order-amended.v1",
+              "versionid": "1",
+              "xid": "/schemagroups/edi/schemas/order-amended.v1/versions/1",
+              "isdefault": true,
+              "format": "XSD/1.0",
+              "schemabase64": "PD94bWwgdmVyc2lvbj0iMS4wIj8+Cjx4czpzY2hlbWEgeG1sbnM6eHM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hIj48eHM6aW1wb3J0IHNjaGVtYUxvY2F0aW9uPSIvc2NoZW1hZ3JvdXBzL2VkaS9zY2hlbWFzL29yZGVyLnYxL3ZlcnNpb25zLzEiLz48L3hzOnNjaGVtYT4K"
+            }
+          }
+        }
+      }
+    }
+  }
+}

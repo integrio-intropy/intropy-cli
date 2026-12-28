@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/integrio-intropy/intropy-cli/internal/contracts"
 	"github.com/integrio-intropy/intropy-cli/internal/template"
 )
 
@@ -20,6 +21,12 @@ var ErrNoComponents = errors.New("no assemblable integration scaffolds found")
 // Name/ProjectName/SystemClass are left empty — the caller fills them
 // around the template render.
 func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args ...any)) (*Model, error) {
+	return assemble(entries, nil, warnf)
+}
+
+// assemble is Assemble with the system's pins as they are about to be, or
+// nil to read them from its contracts project.
+func assemble(entries []template.ScaffoldEntry, pins *contracts.Lock, warnf func(format string, args ...any)) (*Model, error) {
 	var (
 		components []Component
 		shared     []SharedLibrary
@@ -89,7 +96,14 @@ func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args .
 		components = append(components, c)
 	}
 
-	if err := resolveSubscriptionChannels(components); err != nil {
+	if pins == nil {
+		var err error
+		if pins, err = systemPins(shared); err != nil {
+			return nil, err
+		}
+	}
+	typePinnedMessages(components, pins)
+	if err := resolveSubscriptionChannels(components, pins); err != nil {
 		return nil, err
 	}
 	for i := range components {
@@ -148,11 +162,25 @@ func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args .
 	sort.Slice(ports, func(i, j int) bool { return ports[i].Name < ports[j].Name })
 	sort.Slice(endpoints, func(i, j int) bool { return endpoints[i].Name < endpoints[j].Name })
 
-	model := &Model{Components: components, Topics: topics, Ports: ports, Endpoints: endpoints, Messages: aggregateMessages(components)}
+	model := &Model{Components: components, Topics: topics, Ports: ports, Endpoints: endpoints, Messages: aggregateMessages(components, pins), Pins: pins}
 	if len(shared) == 1 {
 		model.Shared = &shared[0]
 	}
 	return model, nil
+}
+
+// systemPins loads the registry pins of the system's contracts project. A
+// workspace without exactly one contracts project pins nothing here: zero
+// is a topic-free system, and several is refused by Assemble.
+func systemPins(shared []SharedLibrary) (*contracts.Lock, error) {
+	if len(shared) != 1 {
+		return &contracts.Lock{}, nil
+	}
+	lock, err := contracts.Load(shared[0].Path)
+	if err != nil {
+		return nil, fmt.Errorf("read the system's registry pins: %w", err)
+	}
+	return lock, nil
 }
 
 // resolveSubscriptionChannels gives every component a concrete channel:
@@ -160,11 +188,18 @@ func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args .
 // message name by default), and a subscriber the topic its record declares,
 // else its first route's producer's.
 //
-// A half-wired subscription — nothing publishes a routed message — is a hard
-// error naming the message and the subscribing record: the system would
-// render a loader listening to nothing. So is a routed message published on
-// another topic than the subscriber's: a loader consumes exactly one topic.
-func resolveSubscriptionChannels(components []Component) error {
+// A routed message no component publishes is another system's when the
+// system pins it (pins): it travels on the system's own pubsub, since
+// systems share the broker, on the topic the record declares. The record
+// must declare one: the registry records no channels, and the producer may
+// share a topic between messages, so the topic is not derivable here.
+//
+// A half-wired subscription — nothing publishes a routed message, and the
+// system pins no registry message by that name — is a hard error naming the
+// message and the subscribing record: the system would render a loader
+// listening to nothing. So is a routed message published on another topic
+// than the subscriber's: a loader consumes exactly one topic.
+func resolveSubscriptionChannels(components []Component, pins *contracts.Lock) error {
 	type publisher struct {
 		key      TopicKey
 		contract string
@@ -182,18 +217,20 @@ func resolveSubscriptionChannels(components []Component) error {
 			c.Topic = &TopicKey{Name: c.Message.Name}
 		}
 		key := *c.Topic
-		if r, ok := channels[c.Message.Name]; ok {
-			if r.key != key {
-				return fmt.Errorf("message %q is published on conflicting channels: %s on topic %q (%s) vs topic %q (%s)",
-					c.Message.Name, r.appID, r.key.Name, r.path, key.Name, c.Path)
+		for _, m := range c.Published() {
+			if r, ok := channels[m.Name]; ok {
+				if r.key != key {
+					return fmt.Errorf("message %q is published on conflicting channels: %s on topic %q (%s) vs topic %q (%s)",
+						m.Name, r.appID, r.key.Name, r.path, key.Name, c.Path)
+				}
+				if r.contract != "" && m.Contract != "" && r.contract != m.Contract {
+					return fmt.Errorf("message %q is published with conflicting contracts: %q (%s) vs %q (%s)",
+						m.Name, r.contract, r.path, m.Contract, c.Path)
+				}
+				continue
 			}
-			if r.contract != "" && c.Message.Contract != "" && r.contract != c.Message.Contract {
-				return fmt.Errorf("message %q is published with conflicting contracts: %q (%s) vs %q (%s)",
-					c.Message.Name, r.contract, r.path, c.Message.Contract, c.Path)
-			}
-			continue
+			channels[m.Name] = &publisher{key: key, contract: m.Contract, path: c.Path, appID: c.AppID}
 		}
-		channels[c.Message.Name] = &publisher{key: key, contract: c.Message.Contract, path: c.Path, appID: c.AppID}
 	}
 
 	for i := range components {
@@ -204,7 +241,21 @@ func resolveSubscriptionChannels(components []Component) error {
 		for n, route := range c.Routes {
 			r, ok := channels[route.Message]
 			if !ok {
-				return fmt.Errorf("message %q is subscribed by %s but no component in this workspace publishes it\ndeclare it with values.publishes in the producing record", route.Message, c.Path)
+				pin, pinned := pins.Entry(route.Message)
+				if !pinned {
+					return fmt.Errorf("message %q is subscribed by %s but no component in this workspace publishes it and the system pins no registry message by that name\ndeclare it with values.publishes in the producing record, or scaffold the subscriber with --subscribes against a registry that lists it", route.Message, c.Path)
+				}
+				if c.Topic == nil {
+					// The registry records no channels, so the topic is what
+					// was settled when the subscriber was created. The record
+					// must name it.
+					if c.channel == "" {
+						return fmt.Errorf("message %q is subscribed by %s and published by another system, but the record names no topic\nset values.%s to the topic its publisher uses", route.Message, c.Path, template.KeyChannel)
+					}
+					c.Topic = &TopicKey{Name: c.channel}
+					c.topicContract = pin.Contract
+				}
+				continue
 			}
 			if c.Topic == nil {
 				topic := c.channel
@@ -227,30 +278,75 @@ func resolveSubscriptionChannels(components []Component) error {
 }
 
 // aggregateMessages builds the system message list from publish declarations,
-// first seen wins, sorted by name. Subscribers name the same message; the
-// subscription is visible through ComponentEntry.
-func aggregateMessages(components []Component) []Message {
+// first seen wins, then adds the registry messages subscribers take from
+// other systems, typed by the system's pin. Sorted by name. Subscribers of a
+// workspace message name the same message; the subscription is visible
+// through ComponentEntry.
+func aggregateMessages(components []Component, pins *contracts.Lock) []Message {
 	seen := map[string]bool{}
 	var out []Message
 	for _, c := range components {
-		if c.Message == nil || c.Message.Kind != MessagePublish {
+		for _, published := range c.Published() {
+			m := Message{
+				Name:      published.Name,
+				Type:      published.Name,
+				Contract:  published.Contract,
+				Publisher: c.AppID,
+			}
+			if c.Topic != nil {
+				m.Pubsub, m.Topic = c.Topic.Pubsub, c.Topic.Name
+			}
+			if pin, ok := pins.Entry(m.Name); ok {
+				m.Schema = pin.SchemaVersion
+			}
+			if seen[m.Name] {
+				continue
+			}
+			seen[m.Name] = true
+			out = append(out, m)
+		}
+	}
+	for _, c := range components {
+		if c.Message == nil || c.Message.Kind != MessageSubscribe || c.Topic == nil {
 			continue
 		}
-		m := Message{
-			Name:      c.Message.Name,
-			Type:      c.Message.Name,
-			Contract:  c.Message.Contract,
-			Publisher: c.AppID,
+		for _, route := range c.Routes {
+			pin, pinned := pins.Entry(route.Message)
+			if !pinned || seen[route.Message] {
+				continue
+			}
+			seen[route.Message] = true
+			out = append(out, Message{
+				Name:     route.Message,
+				Type:     route.Message,
+				Contract: pin.Contract,
+				Pubsub:   c.Topic.Pubsub,
+				Topic:    c.Topic.Name,
+				Schema:   pin.SchemaVersion,
+			})
 		}
-		if c.Topic != nil {
-			m.Pubsub, m.Topic = c.Topic.Pubsub, c.Topic.Name
-		}
-		if seen[m.Name] {
-			continue
-		}
-		seen[m.Name] = true
-		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// typePinnedMessages types each message a producer publishes that the system
+// pins by its pin's contract: the type the registry schema generates, which
+// the component was scaffolded against, not one derived from the name.
+func typePinnedMessages(components []Component, pins *contracts.Lock) {
+	for i := range components {
+		c := &components[i]
+		if c.Message == nil || c.Message.Kind != MessagePublish {
+			continue
+		}
+		if pin, ok := pins.Entry(c.Message.Name); ok && pin.Contract != "" {
+			c.Message.Contract = pin.Contract
+			c.topicContract = pin.Contract
+		}
+		for j := range c.AlsoPublishes {
+			if pin, ok := pins.Entry(c.AlsoPublishes[j].Name); ok && pin.Contract != "" {
+				c.AlsoPublishes[j].Contract = pin.Contract
+			}
+		}
+	}
 }

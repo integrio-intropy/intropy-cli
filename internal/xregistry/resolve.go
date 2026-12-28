@@ -1,8 +1,12 @@
 package xregistry
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -77,29 +81,24 @@ func SplitChannel(channel string) (pubsub, topic string, err error) {
 	return pubsub, topic, nil
 }
 
-// DefaultSchemaVersionXID pins a logical schema xid to its default
-// version's xid — the immutable form a CloudEvent dataschema references.
-// Exported for callers that already hold the export document and resolve
-// display data (URLs, names) without a second round-trip.
-func DefaultSchemaVersionXID(doc *Export, xid string) (string, error) {
+// DefaultSchemaVersion returns the default version of the schema at a
+// logical schema xid. Its XID is the immutable form a CloudEvent dataschema
+// references.
+func DefaultSchemaVersion(doc *Export, xid string) (*Version, error) {
 	gid, sid, ok := splitSchemaXID(xid)
 	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
+		return nil, &SchemaNotFoundError{XID: xid}
 	}
-	g, ok := doc.SchemaGroups[gid]
+	s, ok := doc.SchemaGroups[gid].Schemas[sid]
 	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
-	}
-	s, ok := g.Schemas[sid]
-	if !ok {
-		return "", &SchemaNotFoundError{XID: xid}
+		return nil, &SchemaNotFoundError{XID: xid}
 	}
 	for _, v := range s.Versions {
 		if v.IsDefault {
-			return v.XID, nil
+			return &v, nil
 		}
 	}
-	return "", &SchemaNotFoundError{XID: xid}
+	return nil, &SchemaNotFoundError{XID: xid}
 }
 
 // splitSchemaXID parses /schemagroups/<gid>/schemas/<sid>.
@@ -113,4 +112,21 @@ func splitSchemaXID(xid string) (gid, sid string, ok bool) {
 		return "", "", false
 	}
 	return gid, sid, true
+}
+
+// SchemaVersions lists the versions of the schema at xid, numbers in order. An xid that names no schema has none.
+func SchemaVersions(doc *Export, xid string) []Version {
+	gid, sid, ok := splitSchemaXID(xid)
+	if !ok {
+		return nil
+	}
+	schema := doc.SchemaGroups[gid].Schemas[sid]
+	return slices.SortedFunc(maps.Values(schema.Versions), func(a, b Version) int {
+		x, xerr := strconv.Atoi(a.VersionID)
+		y, yerr := strconv.Atoi(b.VersionID)
+		if xerr == nil && yerr == nil {
+			return cmp.Compare(x, y)
+		}
+		return cmp.Compare(a.VersionID, b.VersionID)
+	})
 }

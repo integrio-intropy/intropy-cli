@@ -75,7 +75,8 @@ func TestHelpTextCommandVerbsAreDocumented(t *testing.T) {
 	// use an existing verb or to document the new one in AGENTS.md first.
 	documentedVerbs := map[string]bool{
 		"list": true, "show": true, "status": true, "diff": true, "inspect": true, "render": true,
-		"create": true, "add": true, "update": true, "init": true,
+		"check": true, "init": true, "version": true, "deprecate": true,
+		"create": true, "add": true, "update": true,
 		"publish": true, "pin": true, "promote": true, "sync": true, "use": true,
 	}
 	// Nouns, command groups, and standalone commands that are not verbs and
@@ -84,7 +85,7 @@ func TestHelpTextCommandVerbsAreDocumented(t *testing.T) {
 		"intropy": true, "int": true, "template": true,
 		"deploy": true, "manifests": true, "release": true, "sys": true,
 		"message": true,
-		"version": true, "dashboard": true,
+		"version": true, "dashboard": true, "login": true, "logout": true,
 		// Command group for customer contexts; its subcommands (use, list,
 		// show) are documented verbs.
 		"context": true,

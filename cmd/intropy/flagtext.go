@@ -23,19 +23,24 @@ const (
 	flagUsageDomain = "disambiguate the component by domain"
 	flagUsageSystem = "disambiguate the component by system"
 
-	// Manifest generation places a whole system rather than disambiguating one
-	// component, so these flags cannot use deploy's search descriptions.
+	// Manifest generation and sys publish act on a whole system rather than
+	// disambiguating one component, so these flags cannot use deploy's search
+	// descriptions.
 	flagUsageManifestCreateEnv = "target environment (default: every environment in deploy.yaml)"
 	flagUsageManifestDomain    = "domain to place the system under (default: where it already is in the GitOps tree, else the workspace layout)"
-	flagUsageManifestSystem    = "system to inspect or generate; selects the host when the workspace holds several"
+	flagUsageManifestSystem    = "system to act on; selects the host when the workspace holds several"
 	flagUsageGitopsRepo        = "GitOps repository URL (default: gitopsRepo from the active context or config, or INTROPY_GITOPS_REPO)"
 	flagUsageArgocd            = "ArgoCD server address (default: argocdServer from the active context or config, ARGOCD_SERVER, or deploy.yaml)"
 	flagUsageTemplateVer       = "template release tag (default: latest)"
 	flagUsageNoInput           = "never prompt; fail if a required value is missing"
 	flagUsageTemplateRepo      = "template library as owner/repo (default: templateRepo from the active context or config, or INTROPY_TEMPLATE_REPO)"
 	flagUsageRegistryURL       = "xRegistry base URL (default: registryUrl from the active context or config, or INTROPY_REGISTRY_URL)"
-	flagUsageSubscribe         = "message name this component subscribes to"
-	flagUsagePublishes         = "message name this component publishes"
+	flagUsageRegistryPath      = "folder of the registry's content, the one holding registry.yaml (default: registryPath from the active context or config, or INTROPY_REGISTRY_PATH)"
+	flagUsageReadRegistryPath  = "read the content in this folder instead of what the registry serves"
+	flagUsageSchema            = "JSON Schema 2020-12 or XSD 1.0 file for the payload (required)"
+	flagUsageAtriumURL         = "Atrium base URL (default: atriumUrl from the active context or config, or INTROPY_ATRIUM_URL)"
+	flagUsageSubscribe         = "message this component subscribes to, as <message> or <message>@<version>"
+	flagUsagePublishes         = "message this component publishes, as <message> or <message>@<version> (repeatable: the first types its pipeline, the others it also publishes on the same topic)"
 	flagUsageBinding           = "local port fixture as <port>=<fixture> (repeatable)"
 	flagUsageGitOpsBinding     = "GitOps port binding kind as <port>=<kind> (repeatable)"
 	flagUsagePlan              = "render and diff the change without writing to git"

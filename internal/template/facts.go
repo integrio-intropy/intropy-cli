@@ -269,6 +269,15 @@ func BuildWorkspaceFacts(entries []WorkspaceFactEntry) *WorkspaceFacts {
 				if _, seen := facts.messages[message]; !seen {
 					facts.messages[message] = contract
 				}
+				// The other messages it publishes are subscribable too;
+				// a malformed list is assembly's to report.
+				also, _ := e.Values[KeyAlsoPublishes].([]any)
+				for _, item := range also {
+					m, ok := item.(string)
+					if _, seen := facts.messages[m]; ok && m != "" && !seen {
+						facts.messages[m] = PascalCase(m)
+					}
+				}
 			}
 			if port, ok := SoftValue(e.Values, KeyPort); ok && !seenPort[port] {
 				seenPort[port] = true

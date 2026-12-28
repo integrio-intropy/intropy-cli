@@ -51,6 +51,19 @@ const (
 	// xRegistry service that backs the message noun and --subscribes.
 	EnvRegistryURL = "INTROPY_REGISTRY_URL"
 
+	// EnvRegistryPath overrides registryPath. A relative value is resolved
+	// against the working directory, like any path on the command line.
+	EnvRegistryPath = "INTROPY_REGISTRY_PATH"
+
+	// EnvAtriumURL overrides atriumUrl: the base URL of the customer's Atrium
+	// portal, which sys publish posts topologies to.
+	EnvAtriumURL = "INTROPY_ATRIUM_URL"
+
+	// EnvAtriumToken is Atrium's ingest token. It has no config key on
+	// purpose: a secret in a file that is copied between machines and pasted
+	// into issues ends up where it should not.
+	EnvAtriumToken = "INTROPY_ATRIUM_TOKEN"
+
 	dirName  = "intropy"
 	fileName = "config.yaml"
 )
@@ -81,6 +94,18 @@ type Config struct {
 	// treat the zero value as "nothing to contact".
 	RegistryURL string `yaml:"registryUrl"`
 
+	// RegistryPath is a working tree of the registry's content: the folder
+	// that holds registry.yaml. The message authoring commands write there,
+	// and it is read as the registry when no RegistryURL is set. A relative
+	// value in the file is relative to the file's folder; Load makes it
+	// absolute.
+	RegistryPath string `yaml:"registryPath"`
+
+	// AtriumURL is the base URL of the customer's Atrium portal. Like
+	// RegistryURL it has no default: publishing to a guessed host would send
+	// one customer's topology to another.
+	AtriumURL string `yaml:"atriumUrl"`
+
 	// CurrentContext selects which entry of Contexts is active. It must name
 	// a key of Contexts; a dangling pointer is a load error, because
 	// resolving against the wrong customer is worse than refusing to run.
@@ -100,6 +125,8 @@ type Context struct {
 	ArgocdServer string `yaml:"argocdServer"`
 	TemplateRepo string `yaml:"templateRepo"`
 	RegistryURL  string `yaml:"registryUrl"`
+	RegistryPath string `yaml:"registryPath"`
+	AtriumURL    string `yaml:"atriumUrl"`
 }
 
 // Flags carries the command-line values that take precedence over everything
@@ -110,6 +137,8 @@ type Flags struct {
 	ArgocdServer string
 	TemplateRepo string
 	RegistryURL  string
+	RegistryPath string
+	AtriumURL    string
 }
 
 // Dir returns the directory holding the configuration file. It honours
@@ -175,7 +204,22 @@ func loadFile(path string) (Config, error) {
 	if err := cfg.validateCurrentContext(path); err != nil {
 		return Config{}, err
 	}
+	dir := filepath.Dir(path)
+	cfg.RegistryPath = resolveFrom(dir, cfg.RegistryPath)
+	for name, ctx := range cfg.Contexts {
+		ctx.RegistryPath = resolveFrom(dir, ctx.RegistryPath)
+		cfg.Contexts[name] = ctx
+	}
 	return cfg, nil
+}
+
+// resolveFrom resolves a path written in a file in dir. Empty stays empty:
+// it means unset.
+func resolveFrom(dir, path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(dir, path)
 }
 
 // validateCurrentContext rejects a currentContext that names no entry of
@@ -220,6 +264,8 @@ func (c Config) Resolve(flags Flags) Config {
 		ArgocdServer: cmp.Or(flags.ArgocdServer, os.Getenv(EnvArgocdServer), ctx.ArgocdServer, c.ArgocdServer),
 		TemplateRepo: cmp.Or(flags.TemplateRepo, os.Getenv(EnvTemplateRepo), ctx.TemplateRepo, c.TemplateRepo),
 		RegistryURL:  cmp.Or(flags.RegistryURL, os.Getenv(EnvRegistryURL), ctx.RegistryURL, c.RegistryURL),
+		RegistryPath: cmp.Or(flags.RegistryPath, os.Getenv(EnvRegistryPath), ctx.RegistryPath, c.RegistryPath),
+		AtriumURL:    cmp.Or(flags.AtriumURL, os.Getenv(EnvAtriumURL), ctx.AtriumURL, c.AtriumURL),
 		// The resolved config answers "what am I pointed at"; the selection
 		// itself is not re-layered, so both travel through unchanged.
 		CurrentContext: c.CurrentContext,
@@ -332,6 +378,19 @@ func (c Config) RequireRegistryURL() (string, error) {
 	return "", fmt.Errorf("no xRegistry configured; pass --registry-url, set %s, or add registryUrl to %s", EnvRegistryURL, path)
 }
 
+// RequireRegistryPath returns the resolved working tree of the registry's
+// content, or an error listing every way it can be supplied.
+func (c Config) RequireRegistryPath() (string, error) {
+	if c.RegistryPath != "" {
+		return c.RegistryPath, nil
+	}
+	path, err := Path()
+	if err != nil {
+		path = filepath.Join("~", ".config", dirName, fileName)
+	}
+	return "", fmt.Errorf("no registry content folder configured; pass --registry-path, set %s, or add registryPath to %s", EnvRegistryPath, path)
+}
+
 // ParseTemplateRepo splits a templateRepo value into owner and repo. An empty
 // value is valid and yields empty results, meaning the official library. The
 // value must be exactly owner/repo: URLs and SSH remotes are rejected here
@@ -349,4 +408,17 @@ func ParseTemplateRepo(s string) (owner, repo string, err error) {
 		return "", "", fmt.Errorf("template repository %q is not owner/repo (e.g. acme/intropy-templates)", s)
 	}
 	return parts[0], parts[1], nil
+}
+
+// RequireAtriumURL returns the resolved Atrium base URL, or an error listing
+// every way it can be supplied.
+func (c Config) RequireAtriumURL() (string, error) {
+	if c.AtriumURL != "" {
+		return c.AtriumURL, nil
+	}
+	path, err := Path()
+	if err != nil {
+		path = filepath.Join("~", ".config", dirName, fileName)
+	}
+	return "", fmt.Errorf("no Atrium URL configured; pass --atrium-url, set %s, or add atriumUrl to %s", EnvAtriumURL, path)
 }

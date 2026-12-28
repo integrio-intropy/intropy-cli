@@ -519,7 +519,7 @@ spec:
 	}
 }
 
-// Host discovery through selectHost, the way the init tests exercise it: no
+// Host discovery through SelectHost, the way the init tests exercise it: no
 // topology file, so the runGraph seam supplies the record for the one host in
 // the workspace.
 func TestLocalDiscoversTheHostAndRunsTheGraphVerb(t *testing.T) {

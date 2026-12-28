@@ -57,6 +57,28 @@ type CreateOptions struct {
 	// PublishesMessage is SubscribeMessage's producing-side counterpart,
 	// written by --publishes.
 	PublishesMessage string
+
+	// AlsoPublishes are the further messages --publishes names, recorded
+	// as the template's alsoPublishes parameter. They need PublishesMessage
+	// and a template release that declares the parameter.
+	AlsoPublishes []string
+
+	// RenderValues are reserved values (see InjectReserved) the render and
+	// the dependency renders see, and the scaffold record does not: facts
+	// the caller resolved elsewhere, such as the registry pin of the
+	// component's message, that belong to the system rather than the
+	// component.
+	RenderValues map[string]any
+
+	// Defaults replace the template's own defaults for the parameters it
+	// declares, and yield to values files and --set. One it does not declare
+	// is dropped: the template has no use for it.
+	Defaults map[string]any
+
+	// FixedValues are values the workspace fixes (ResolveOptions.Fixed):
+	// rendered and recorded, and applied after the template's derived
+	// values so its expressions cannot replace them.
+	FixedValues map[string]any
 }
 
 // CreateResult is the machine-readable summary written when --output-json is
@@ -97,36 +119,41 @@ func (o CreateOptions) sourceOpts() SourceOptions {
 
 // Create runs the full scaffold: resolve release, ensure the cached checkout,
 // load manifest, resolve values (with optional interactive prompting), render.
-func Create(ctx context.Context, opts CreateOptions) error {
+// It returns the same result --output-json reports.
+func Create(ctx context.Context, opts CreateOptions) (*CreateResult, error) {
 	opts.applyDefaults()
 	if err := validateCreateOptions(opts); err != nil {
-		return err
+		return nil, err
 	}
 
 	src, err := FetchSource(ctx, opts.sourceOpts())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tag := src.Version
 
 	templateRoot, err := templateDir(src, src.Owner, src.Repo, opts.Template)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	tmpl, values, err := prepareCreateTemplate(ctx, templateRoot, opts)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	rendered, err := withRenderValues(tmpl, values, opts.RenderValues)
+	if err != nil {
+		return nil, err
 	}
 
-	if err := renderCreateOutput(filepath.Join(templateRoot, templateSkeletonDir), tmpl, opts.Template, opts.OutputDir, opts.Force, values); err != nil {
-		return err
+	if err := renderCreateOutput(filepath.Join(templateRoot, templateSkeletonDir), tmpl, opts.Template, opts.OutputDir, opts.Force, rendered); err != nil {
+		return nil, err
 	}
 	fmt.Fprintf(opts.Stderr, "created %s from %s/%s@%s (template %s)\n", opts.OutputDir, src.Owner, src.Repo, tag, opts.Template)
 
 	// Dependencies come from the same library checkout, so they are always
 	// version-locked to the component that declared them.
-	depRecords, depResults, err := processDependencies(tmpl, values, opts.OutputDir, &depContext{
+	depRecords, depResults, err := processDependencies(tmpl, rendered, opts.OutputDir, &depContext{
 		repoRoot: filepath.Dir(templateRoot),
 		owner:    src.Owner,
 		repo:     src.Repo,
@@ -135,7 +162,7 @@ func Create(ctx context.Context, opts CreateOptions) error {
 		visited:  map[string]bool{},
 	}, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// The template field is the repo directory name (opts.Template), not
@@ -152,10 +179,32 @@ func Create(ctx context.Context, opts CreateOptions) error {
 		DataFlow:      dataFlowFromLabels(tmpl.Metadata.Labels),
 		DependsOn:     depRecords,
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
-	return maybeWriteCreateResult(opts, tmpl, values, src, depResults)
+	result := buildCreateResult(opts.OutputDir, tmpl, values, src.Owner, src.Repo, src.Version, depResults)
+	if opts.OutputJSON != "" {
+		if err := writeOutputJSON(opts.OutputJSON, opts.Stdout, *result); err != nil {
+			return nil, fmt.Errorf("write --output-json: %w", err)
+		}
+	}
+	return result, nil
+}
+
+// withRenderValues returns values with the caller's reserved render values
+// added, leaving values itself — what the scaffold record stores — as it is.
+func withRenderValues(tmpl *Template, values, extra map[string]any) (map[string]any, error) {
+	if len(extra) == 0 {
+		return values, nil
+	}
+	out := make(map[string]any, len(values)+len(extra))
+	for k, v := range values {
+		out[k] = v
+	}
+	if err := InjectReserved(tmpl, out, extra); err != nil {
+		return nil, fmt.Errorf("template %q: %w", tmpl.Metadata.Name, err)
+	}
+	return out, nil
 }
 
 // routesMessage reports whether a route list names message.
@@ -227,20 +276,53 @@ func prepareCreateTemplate(_ context.Context, templateRoot string, opts CreateOp
 		}
 		opts.SetValues[KeyPublishes] = MessageValue(opts.PublishesMessage)
 	}
+	if len(opts.AlsoPublishes) > 0 {
+		if opts.PublishesMessage == "" {
+			return nil, nil, fmt.Errorf("template create: further published messages need the message the pipeline publishes")
+		}
+		if _, declared := indexFields(tmpl.Fields())[KeyAlsoPublishes]; !declared {
+			return nil, nil, fmt.Errorf("template %q: %w\n--publishes is given more than once, and this template release declares no %s parameter; check the pinned template version", tmpl.Metadata.Name, ErrNoAlsoPublishes, KeyAlsoPublishes)
+		}
+		seen := map[string]bool{opts.PublishesMessage: true}
+		also := make([]any, 0, len(opts.AlsoPublishes))
+		for _, m := range opts.AlsoPublishes {
+			if seen[m] {
+				return nil, nil, fmt.Errorf("template create: %w: --publishes names %s twice", ErrMessageParameterConflict, m)
+			}
+			seen[m] = true
+			also = append(also, m)
+		}
+		opts.SetValues[KeyAlsoPublishes] = also
+	}
 
 	prompter := selectPrompter(&opts)
 	values, err := ResolveWith(tmpl, ResolveOptions{
+		Base:     declaredOnly(tmpl, opts.Defaults),
 		Facts:    opts.Facts,
 		Files:    opts.Files,
 		Stdin:    opts.Stdin,
 		Sets:     opts.SetValues,
 		Prompter: prompter,
 		Notes:    opts.Stderr,
+		Fixed:    opts.FixedValues,
+		Render:   opts.RenderValues,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return tmpl, values, nil
+}
+
+// declaredOnly is values without the ones tmpl declares no parameter for.
+func declaredOnly(tmpl *Template, values map[string]any) map[string]any {
+	declared := indexFields(tmpl.Fields())
+	out := make(map[string]any, len(values))
+	for k, v := range values {
+		if _, ok := declared[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // renderCreateOutput renders an extracted skeleton into outputDir, honoring
@@ -257,28 +339,20 @@ func renderCreateOutput(skelRoot string, tmpl *Template, templateName, outputDir
 	return RenderFiltered(skelRoot, outputDir, values, tmpl.Spec.Files)
 }
 
-func maybeWriteCreateResult(opts CreateOptions, tmpl *Template, values map[string]any, src *Source, deps []DependencyResult) error {
-	if opts.OutputJSON == "" {
-		return nil
-	}
-
-	absOut, err := filepath.Abs(opts.OutputDir)
+func buildCreateResult(outputDir string, tmpl *Template, values map[string]any, owner, repo, version string, deps []DependencyResult) *CreateResult {
+	absOut, err := filepath.Abs(outputDir)
 	if err != nil {
-		absOut = opts.OutputDir
+		absOut = outputDir
 	}
-	result := CreateResult{
+	return &CreateResult{
 		Template:     tmpl.Metadata.Name,
-		Owner:        src.Owner,
-		Repo:         src.Repo,
-		Version:      src.Version,
+		Owner:        owner,
+		Repo:         repo,
+		Version:      version,
 		OutputDir:    absOut,
 		Values:       values,
 		Dependencies: deps,
 	}
-	if err := writeOutputJSON(opts.OutputJSON, opts.Stdout, result); err != nil {
-		return fmt.Errorf("write --output-json: %w", err)
-	}
-	return nil
 }
 
 func writeOutputJSON(path string, stdout io.Writer, r CreateResult) error {
@@ -363,6 +437,10 @@ func AutoPrompter(stdin io.Reader, out io.Writer, noInput bool) Prompter {
 // to a usage error: the fault is in the requested combination, not the
 // environment.
 var ErrNoMessageParameters = errors.New("declares no message parameters")
+
+// ErrNoAlsoPublishes reports a template release that cannot record more
+// than one published message.
+var ErrNoAlsoPublishes = errors.New("does not publish several messages")
 
 // ErrSubscribeMessageConflict reports a message parameter value that does
 // not match the scalar --subscribes message.

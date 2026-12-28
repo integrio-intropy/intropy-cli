@@ -137,7 +137,7 @@ func TestRenderUpdateClassifiesFiles(t *testing.T) {
 	writeFile(t, filepath.Join(dst, "same.txt"), "value: 1\n")
 	writeFile(t, filepath.Join(dst, "changed.txt"), "original\n")
 
-	outcomes, err := RenderUpdate(src, dst, map[string]any{"v": 1}, nil, RenderUpdateOptions{})
+	outcomes, err := RenderUpdate(src, dst, map[string]any{"v": 1}, nil, RenderUpdateOptions{SkipConflicts: true})
 	if err != nil {
 		t.Fatalf("RenderUpdate: %v", err)
 	}
@@ -160,9 +160,47 @@ func TestRenderUpdateClassifiesFiles(t *testing.T) {
 	if got := readFile(t, filepath.Join(dst, "changed.txt")); got != "original\n" {
 		t.Errorf("conflict overwrote changed.txt: %q", got)
 	}
-	// the created file did land.
+	// SkipConflicts: the created file did land.
 	if got := readFile(t, filepath.Join(dst, "new.txt")); got != "fresh\n" {
 		t.Errorf("new.txt = %q", got)
+	}
+}
+
+// A refused update leaves the destination as it was: files on either side of
+// the conflict in walk order are classified but not written.
+func TestRenderUpdateConflictWritesNothing(t *testing.T) {
+	src := t.TempDir()
+	dst := t.TempDir()
+
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		writeFile(t, filepath.Join(src, name+".tmpl"), "value: {{ .v }}\n")
+		writeFile(t, filepath.Join(dst, name), "value: 1\n")
+	}
+	writeFile(t, filepath.Join(src, "added", "new.txt"), "fresh\n")
+	writeFile(t, filepath.Join(dst, "b.txt"), "value: hand-edited\n")
+
+	outcomes, err := RenderUpdate(src, dst, map[string]any{"v": 2}, nil,
+		RenderUpdateOptions{Baseline: map[string]any{"v": 1}})
+	if err != nil {
+		t.Fatalf("RenderUpdate: %v", err)
+	}
+	got := outcomeByPath(outcomes)
+	for path, want := range map[string]FileOutcomeKind{
+		"a.txt": OutcomeUpdated, "b.txt": OutcomeConflict, "c.txt": OutcomeUpdated, "added/new.txt": OutcomeCreated,
+	} {
+		if got[path] != want {
+			t.Errorf("%s: outcome = %q, want %q", path, got[path], want)
+		}
+	}
+	for name, want := range map[string]string{
+		"a.txt": "value: 1\n", "b.txt": "value: hand-edited\n", "c.txt": "value: 1\n",
+	} {
+		if got := readFile(t, filepath.Join(dst, name)); got != want {
+			t.Errorf("refused update changed %s: %q", name, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dst, "added")); !os.IsNotExist(err) {
+		t.Errorf("refused update created added/ (err %v)", err)
 	}
 }
 

@@ -78,7 +78,7 @@ func TestRealManifestPublishesExtractor(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "order-sweep")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "extractor",
 		OutputDir:        outDir,
 		Version:          version,
@@ -133,7 +133,7 @@ func TestRealManifestSubscribeLoader(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "order-file-loader")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "loader",
 		OutputDir:        outDir,
 		Version:          version,
@@ -194,7 +194,7 @@ func TestRealManifestDirectionGates(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			outDir := filepath.Join(t.TempDir(), "out")
 			var stderr bytes.Buffer
-			err := Create(context.Background(), CreateOptions{
+			_, err := Create(context.Background(), CreateOptions{
 				Template:         r.tmpl,
 				OutputDir:        outDir,
 				Version:          version,
@@ -227,7 +227,7 @@ func TestRealManifestNoMessageParameters(t *testing.T) {
 	outDir := filepath.Join(t.TempDir(), "out")
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "hello-world",
 		OutputDir:        outDir,
 		Version:          version,
@@ -257,7 +257,7 @@ func TestRealManifestSeedConflict(t *testing.T) {
 	src, version := realTemplatesSource(t)
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:  "extractor",
 		OutputDir: filepath.Join(t.TempDir(), "out"),
 		Version:   version,
@@ -288,7 +288,7 @@ func TestRealManifestMessagePatternRejected(t *testing.T) {
 	src, version := realTemplatesSource(t)
 	var stderr bytes.Buffer
 
-	err := Create(context.Background(), CreateOptions{
+	_, err := Create(context.Background(), CreateOptions{
 		Template:         "extractor",
 		OutputDir:        filepath.Join(t.TempDir(), "bad-name"),
 		Version:          version,

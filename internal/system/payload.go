@@ -109,6 +109,9 @@ func MessageEntry(msg Message) map[string]any {
 		e[template.KeyPubsub] = msg.Pubsub
 		e[template.KeyTopic] = msg.Topic
 	}
+	if msg.Schema != "" {
+		e[template.KeySchema] = msg.Schema
+	}
 	return e
 }
 
@@ -138,6 +141,13 @@ func ComponentEntry(c Component) map[string]any {
 		switch c.Message.Kind {
 		case MessagePublish:
 			entry[template.KeyPublishes] = c.Message.Name
+			if len(c.AlsoPublishes) > 0 {
+				also := make([]any, len(c.AlsoPublishes))
+				for i, m := range c.AlsoPublishes {
+					also[i] = m.Name
+				}
+				entry[template.KeyAlsoPublishes] = also
+			}
 		case MessageSubscribe:
 			entry[template.KeySubscribes] = c.Message.Name
 		}
