@@ -406,8 +406,8 @@ another version. A host that does not build also fails. A pin no declared
 message uses is fine. The registry is never read, and no source file, lock or
 scaffold record changes; the build may restore packages.
 
-After `intropy message add` moves a pin, `intropy sys update` brings the host
-along. It does not repair a declaration edited by hand: correct that in the host.
+`intropy sys update --message` moves a pin and the host together; a plain
+`intropy sys update` brings along a host that is behind the lock. It does not repair a declaration edited by hand: correct that in the host.
 
 ### Publish the topology to Atrium
 
@@ -481,10 +481,60 @@ intropy message create com.acme.order.placed.v2 --group com.acme.order \
 published versions with the merge base of the main branch, exiting 1 when
 either is wrong. Name another branch with `--base`.
 
+### Use a message in a system
+
+A component's first use of a message pins it for the whole system:
+
+```sh
+intropy int create extractor -n OrderIntake --publishes com.acme.order.placed
+intropy int create loader -n OrderWriter --subscribes com.acme.order.placed@1
+```
+
+The pin is the default version of the message's schema, or the one named with
+`@<version>`. It goes into `contracts.lock.json` in the contracts project, with
+the schema stored beside it, and the build generates the payload type from
+that. Builds never read the registry, and neither does a later component that
+uses the same message. A new pin's payload type is the PascalCase of the
+message; choose another with `--set payloadType=<Type>`.
+
+The topic of a registry message is the id of its message group, here
+`com.acme.order`, so a publisher and a subscriber in different systems agree on
+it without naming it. Draw a message group per topic. `--set topic=<topic>`
+names another one, and then every subscriber in another system must name it
+too; a component beside the publisher follows it. A private message's topic is
+its own name.
+
+A pin moves only when you ask, and for the whole system at once:
+
+```sh
+intropy sys update --message com.acme.order.placed      # to the default version
+intropy sys update --message com.acme.order.placed@2
+intropy sys update --message '*'                        # every pin
+```
+
+The host is worked out first: when its files were edited by hand and cannot be
+updated, no pin moves. `--dry-run` shows the plan.
+
+### Messages private to a system
+
+A message only one system uses needs no registry. Declare it with `--local`,
+and write its contract by hand in the contracts project:
+
+```sh
+intropy int create extractor -n OrderValidator --publishes order-validated --local
+intropy int create loader -n OrderArchive --subscribes order-validated
+```
+
+Only the component that declares it needs the flag. Without it, a name the
+registry does not hold is an error, so a misspelled message never becomes a
+private one. When a second system needs the message, define it in the registry
+and run `intropy sys update --message order-validated`: the system pins it, and
+the command names the hand-written contract to delete.
+
 ### Where the registry is read
 
-`message list`, `message show` and `message add` read the registry at
-`--registry-url` or the configured `registryUrl`. To see messages that are
+`message list`, `message show`, `int create` and `sys update --message` read
+the registry at `--registry-url` or the configured `registryUrl`. To see messages that are
 not published yet, add `--registry-path <folder>`: the registry then answers
 as if it served that folder. A configured `registryPath` is only written to,
 so unpublished edits never pass for published messages. See

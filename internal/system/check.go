@@ -69,7 +69,7 @@ func Check(ctx context.Context, opts CheckOptions) error {
 
 	recorded := recordedSchemas(host.Values)
 	var drifted, declaredPins int
-	var behind, diverged bool
+	var behind, diverged, unpinned bool
 	for _, m := range declared {
 		if m.Schema != "" {
 			declaredPins++
@@ -85,9 +85,13 @@ func Check(ctx context.Context, opts CheckOptions) error {
 		// sys update renders a pin only when the host's record is behind
 		// the lock; it is a no-op for a host whose code alone disagrees.
 		pin, pinned := pins.Entry(m.Name)
-		if schema, ok := recorded[m.Name]; pinned && ok && schema != pin.SchemaVersion {
+		schema, ok := recorded[m.Name]
+		switch {
+		case !pinned:
+			unpinned = true
+		case ok && schema != pin.SchemaVersion:
 			behind = true
-		} else {
+		default:
 			diverged = true
 		}
 	}
@@ -101,7 +105,10 @@ func Check(ctx context.Context, opts CheckOptions) error {
 		lines = append(lines, fmt.Sprintf("run 'intropy sys update' from %s to render the pins the host's record is behind on", filepath.Dir(hostDir)))
 	}
 	if diverged {
-		lines = append(lines, "correct declarations edited by hand in the host, or pin the message with 'intropy message add <message>'")
+		lines = append(lines, "correct declarations edited by hand in the host")
+	}
+	if unpinned {
+		lines = append(lines, fmt.Sprintf("pin a message the lock does not hold: 'intropy sys update --message <message>' from %s", filepath.Dir(hostDir)))
 	}
 	return errors.New(strings.Join(lines, "\n"))
 }

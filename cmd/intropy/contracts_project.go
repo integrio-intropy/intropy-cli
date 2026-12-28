@@ -9,14 +9,14 @@ import (
 	"github.com/integrio-intropy/intropy-cli/internal/template"
 )
 
-// defaultContractsDir is the folder `message add` pins into when the system
-// has no contracts project yet: the name the template library gives it, so
-// the first `int create` scaffolds the project around the pins.
+// defaultContractsDir is the folder pins go into when a component brought no
+// contracts project: the name the template library gives it, so a later
+// `int create` scaffolds the project around the pins.
 const defaultContractsDir = "Contracts"
 
 // contractsProject finds the system's contracts project under the system
 // folder: the one shared-library record, else a folder that holds only
-// pins (`message add` before the project is scaffolded). None, or several
+// pins. None, or several
 // shared libraries, is no answer.
 func contractsProject(systemDir string) string {
 	entries, _ := template.ListScaffolds(systemDir)

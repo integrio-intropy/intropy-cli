@@ -12,6 +12,8 @@ commands:
   - intropy message list
   - intropy message show
   - intropy int create --subscribes
+  - intropy int create --local
+  - intropy sys update --message
 sources:
   - id: xregistry-api
     resource: https://registry.intropy.io
@@ -35,11 +37,11 @@ vocabulary — message — replaces both. -->
 | Message | A message definition. Comes from the read-only xRegistry (external) or a producing component's `publishes` block (internal). |
 | Subscribe | Written into a component's record as a `subscribe` block. An internal block names only the message; assembly resolves its channel from the producer. An external block carries the full snapshot (pubsub, topic, dataschema, pinned schema version URL). |
 | Publishes | A producer's declaration: `message` (doubles as the CloudEvents type) plus the transitional `contract` (the .NET shared-project type name). |
-| Channel | `<pubsub>/<topic>` — producer-declared on the registry, resolved from the publisher in assembly for internal subscriptions. |
+| Channel | `<pubsub>/<topic>`. The topic of a registry message defaults to the id of its message group, and of an internal one to its name; `--set topic=` overrides both. The registry holds no channels. |
 
 # Invariants
 
-- `sys create`/`sys update` never contact the registry; external
+- `sys create` and a plain `sys update` never contact the registry; external
   subscriptions carry their own snapshot.
 - Records written today use the block shape only. Legacy flat
   `topic`/`contract`/`pubsub` records stay functional and read as
@@ -48,9 +50,9 @@ vocabulary — message — replaces both. -->
 - An internal subscription whose message no component publishes is an
   assembly error, not a rendered half-wired system.
 - `dataschemaurl` pins the schema's default version at subscribe time.
-  Re-running `intropy message add <message>` re-pins a registry message to
-  its current default version (keeping the payload type), and
-  `intropy sys update` then moves the host's declaration onto the new pin.
+  `intropy int create` pins a registry message when a component first uses it,
+  and `intropy sys update --message <message>` moves the pin to the current
+  default version (keeping the payload type) together with the host.
   `intropy sys check`, run from the host directory, fails while the two
   disagree.
 

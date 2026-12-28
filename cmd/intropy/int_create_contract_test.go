@@ -84,45 +84,209 @@ func workspace(t *testing.T, withContracts bool, publishes ...string) string {
 	return root
 }
 
-func add(t *testing.T, root, message string, load xregistry.Reader) (string, error) {
-	t.Helper()
+// sourceOf is a pin source over reader.
+func sourceOf(reader xregistry.Reader) *pinSource {
+	return &pinSource{open: func() (xregistry.Reader, error) { return reader, nil }}
+}
+
+const orders = "io.example.orders.created"
+
+// resolverFor resolves messages in the system at root against reader.
+func resolverFor(root string, reader xregistry.Reader) (*messageResolver, *bytes.Buffer) {
+	facts, _ := system.LoadWorkspaceFacts(root)
 	var stderr bytes.Buffer
-	err := addMessage(context.Background(), &stderr, message, "", root, load, time.Now())
-	return stderr.String(), err
+	return &messageResolver{stderr: &stderr, systemDir: root, facts: facts, source: sourceOf(reader), now: time.Now()}, &stderr
+}
+
+// pinIn pins the orders message in the system at root.
+func pinIn(t *testing.T, root string) {
+	t.Helper()
+	pin, err := sourceOf(fakeReader{doc: ordersExport}).resolve(context.Background(), &bytes.Buffer{}, messageRef{name: orders}, "IoExampleOrdersCreated", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := contracts.Vendor(filepath.Join(root, "Contracts"), pin); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pinnedVersion(t *testing.T, root string) string {
+	t.Helper()
+	lock, err := contracts.Load(filepath.Join(root, "Contracts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := lock.Entry(orders)
+	return e.SchemaVersion
 }
 
 func resolveIn(t *testing.T, root, message, direction string) (*messageOrigin, string, error) {
 	t.Helper()
-	facts, _ := system.LoadWorkspaceFacts(root)
-	var stderr bytes.Buffer
-	o, err := resolveMessageOrigin(&stderr, message, direction, root, facts)
+	r, stderr := resolverFor(root, fakeReader{err: errors.New("the registry was read")})
+	o, err := r.resolve(context.Background(), messageRef{name: message}, direction, "")
 	return o, stderr.String(), err
 }
 
-func TestMessageAddPinsTheDefaultVersion(t *testing.T) {
-	fetches := 0
+func TestIntCreatePinsAMessageTheSystemDoesNotUseYet(t *testing.T) {
+	for name, withContracts := range map[string]bool{"with a contracts project": true, "without one": false} {
+		fetches := 0
+		root := workspace(t, withContracts)
+		r, stderr := resolverFor(root, fakeRegistry(t, &fetches))
+		var origins []*messageOrigin
+		for _, direction := range []string{template.MessageDirectionPublish, template.MessageDirectionSubscribe} {
+			o, err := r.resolve(context.Background(), messageRef{name: orders}, direction, "OrderCreated")
+			if err != nil || o.pin == nil {
+				t.Fatalf("%s: origin=%+v err=%v", name, o, err)
+			}
+			origins = append(origins, o)
+		}
+		if fetches != 1 {
+			t.Errorf("%s: the registry was read %d times, want once", name, fetches)
+		}
+		if pinnedVersion(t, root) != "" {
+			t.Errorf("%s: resolving wrote the pin before the component exists", name)
+		}
+		rv := origins[0].renderValues()[template.ReservedRegistryMessageKey].(map[string]any)
+		if rv["schemaVersion"] != pinV2 || rv["contract"] != "OrderCreated" {
+			t.Errorf("%s: render values = %v", name, rv)
+		}
+		if err := r.writePins(origins[:1]); err != nil {
+			t.Fatal(err)
+		}
+		lock, _ := contracts.Load(filepath.Join(root, "Contracts"))
+		e, _ := lock.Entry(orders)
+		if e.SchemaVersion != pinV2 || e.Contract != "OrderCreated" || e.Group != "io.example.orders" {
+			t.Errorf("%s: entry = %+v", name, e)
+		}
+		if doc, _ := os.ReadFile(filepath.Join(root, "Contracts", filepath.FromSlash(e.File))); !strings.Contains(string(doc), `"required"`) {
+			t.Errorf("%s: stored %q, want version 2", name, doc)
+		}
+		wantAll(t, name, stderr.String(), "pinned "+orders+" @ "+pinV2, "stored ", "order-created.v1.schema.json")
+	}
+}
+
+func TestIntCreatePinsANamedVersion(t *testing.T) {
 	root := workspace(t, true)
-	stderr, err := add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches))
-	if err != nil {
-		t.Fatal(err)
+	r, _ := resolverFor(root, fakeRegistry(t, nil))
+	o, err := r.resolve(context.Background(), messageRef{orders, "1"}, template.MessageDirectionPublish, "")
+	if err != nil || !strings.HasSuffix(o.pinned.SchemaVersion, "/versions/1") {
+		t.Fatalf("origin=%+v err=%v", o, err)
 	}
-	lock, _ := contracts.Load(filepath.Join(root, "Contracts"))
-	e, ok := lock.Entry("io.example.orders.created")
-	if !ok || e.SchemaVersion != pinV2 || e.Contract != "IoExampleOrdersCreated" || e.Group != "io.example.orders" {
-		t.Fatalf("lock entry = %+v", e)
+	if _, err := r.resolve(context.Background(), messageRef{orders, "9"}, template.MessageDirectionPublish, ""); err == nil || !strings.Contains(err.Error(), "versions: 1, 2") {
+		t.Errorf("err = %v, want the versions there are", err)
 	}
-	doc, _ := os.ReadFile(filepath.Join(root, "Contracts", filepath.FromSlash(e.File)))
-	if !strings.Contains(string(doc), `"required"`) {
-		t.Errorf("vendored %q, want version 2", doc)
+	pinIn(t, root)
+	if _, err := r.resolve(context.Background(), messageRef{orders, "2"}, template.MessageDirectionPublish, ""); err != nil {
+		t.Errorf("the pinned version named: %v", err)
 	}
-	if !strings.Contains(stderr, "pinned io.example.orders.created @ "+pinV2) {
-		t.Errorf("stderr = %q", stderr)
+	if _, err := r.resolve(context.Background(), messageRef{orders, "1"}, template.MessageDirectionPublish, ""); exitCode(err) != 2 || !strings.Contains(err.Error(), "sys update --message "+orders+"@1") {
+		t.Errorf("err = %v, want the command that moves the pin", err)
+	}
+}
+
+func TestIntCreateFailsForAMessageFoundNowhere(t *testing.T) {
+	r, _ := resolverFor(workspace(t, true), fakeRegistry(t, nil))
+	for _, direction := range []string{template.MessageDirectionPublish, template.MessageDirectionSubscribe} {
+		_, err := r.resolve(context.Background(), messageRef{name: "io.example.orders.creatd"}, direction, "")
+		if exitCode(err) != 2 {
+			t.Fatalf("err = %v, want a usage error", err)
+		}
+		wantAll(t, "error", err.Error(), "not found in https://registry.example", "closest: "+orders, "intropy message create", "--local")
+	}
+	r, _ = resolverFor(workspace(t, true), fakeReader{err: errors.New("connection refused")})
+	if _, err := r.resolve(context.Background(), messageRef{name: orders}, template.MessageDirectionPublish, ""); exitCode(err) != 1 || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestIntCreateWithoutARegistryOffersLocal(t *testing.T) {
+	r, _ := resolverFor(workspace(t, true), nil)
+	r.source.open = func() (xregistry.Reader, error) { return nil, newUsageErrorf("no registry configured") }
+	_, err := r.resolve(context.Background(), messageRef{name: orders}, template.MessageDirectionPublish, "")
+	if exitCode(err) != 2 {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+	wantAll(t, "error", err.Error(), "no registry configured", "--local")
+}
+
+func TestIntCreateLocal(t *testing.T) {
+	ctx, publish := context.Background(), template.MessageDirectionPublish
+	local := func(root string, reader xregistry.Reader) (*messageResolver, *bytes.Buffer) {
+		r, stderr := resolverFor(root, reader)
+		r.local = true
+		return r, stderr
+	}
+	r, _ := local(workspace(t, true), fakeRegistry(t, nil))
+	if o, err := r.resolve(ctx, messageRef{name: "order-validated"}, publish, ""); err != nil || o.pinned != nil || o.renderValues() != nil {
+		t.Errorf("origin=%+v err=%v, want a private message", o, err)
+	}
+	if _, err := r.resolve(ctx, messageRef{name: orders}, publish, ""); exitCode(err) != 2 || !strings.Contains(err.Error(), "cannot be private") {
+		t.Errorf("err = %v, want a shared message's name refused", err)
+	}
+	if _, err := r.resolve(ctx, messageRef{"order-validated", "1"}, publish, ""); exitCode(err) != 2 {
+		t.Errorf("err = %v, want a version refused", err)
 	}
 
-	stderr, err = add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches))
-	if err != nil || !strings.Contains(stderr, "is pinned by this system @ "+pinV2) || strings.Contains(stderr, "vendored") {
-		t.Errorf("second add: err=%v stderr=%q, want the current pin kept", err, stderr)
+	pinned := workspace(t, true)
+	pinIn(t, pinned)
+	r, _ = local(pinned, fakeReader{err: errors.New("read")})
+	if _, err := r.resolve(ctx, messageRef{name: orders}, publish, ""); exitCode(err) != 2 || !strings.Contains(err.Error(), "this system pins") {
+		t.Errorf("err = %v, want a pinned name refused", err)
 	}
+
+	// Private messages must work without a registry.
+	r, stderr := local(workspace(t, true), fakeReader{err: errors.New("connection refused")})
+	if _, err := r.resolve(ctx, messageRef{name: "order-validated"}, publish, ""); err != nil || !strings.Contains(stderr.String(), "not checked whether") {
+		t.Errorf("unreachable: err=%v stderr=%q", err, stderr)
+	}
+	r, stderr = local(workspace(t, true), nil)
+	r.source.open = func() (xregistry.Reader, error) { return nil, newUsageErrorf("no registry configured") }
+	if _, err := r.resolve(ctx, messageRef{name: "order-validated"}, publish, ""); err != nil || stderr.Len() != 0 {
+		t.Errorf("unconfigured: err=%v stderr=%q", err, stderr)
+	}
+}
+
+func TestIntCreateUsesAPrivateMessageASubscriberDeclares(t *testing.T) {
+	root := workspace(t, true)
+	if err := template.WriteScaffold(filepath.Join(root, "loader"), template.Scaffold{
+		SchemaVersion: template.ScaffoldSchemaVersion, Template: "loader", BlockKind: template.BlockKindLoader,
+		Values: map[string]any{"appId": "l", "subscribes": "order-validated", "payloadType": "Validated"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if o, _, err := resolveIn(t, root, "order-validated", template.MessageDirectionPublish); err != nil || o.pinned != nil {
+		t.Errorf("origin=%+v err=%v, want the private message", o, err)
+	}
+	if c, ok := declaredMessage(root, "order-validated"); !ok || c != "Validated" {
+		t.Errorf("declared = %q %v", c, ok)
+	}
+}
+
+func TestIntCreateMessageFlags(t *testing.T) {
+	for name, f := range map[string]createFlags{
+		"both directions":      {subscribe: "a", publishes: []string{"b"}},
+		"local alone":          {local: true},
+		"no version after @":   {subscribe: "a@"},
+		"no message before @":  {publishes: []string{"@1"}},
+		"a path for a message": {subscribe: "/messagegroups/g/messages/m"},
+	} {
+		if _, _, err := f.messageRefs(); exitCode(err) != 2 {
+			t.Errorf("%s: err = %v, want a usage error", name, err)
+		}
+	}
+	refs, direction, err := createFlags{publishes: []string{"a@2", "b"}}.messageRefs()
+	subscribe, publish, also := messageOptions(refs, direction)
+	if err != nil || refs[0].version != "2" || subscribe != "" || publish != "a" || len(also) != 1 || also[0] != "b" {
+		t.Errorf("refs=%v %q %q %v err=%v", refs, subscribe, publish, also, err)
+	}
+}
+
+func TestMessageAddNamesItsReplacement(t *testing.T) {
+	_, _, err := tryMessage(t, "add", orders, "--contract", "OrderCreated")
+	if exitCode(err) != 2 {
+		t.Fatalf("err = %v, want a usage error", err)
+	}
+	wantAll(t, "error", err.Error(), "int create", "sys update --message")
 }
 
 // ordersExportV3 is ordersExport after the registry released version 3 of
@@ -135,105 +299,9 @@ var ordersExportV3 = strings.NewReplacer(
 
 const pinV3 = "/schemagroups/io.example.orders/schemas/order-created.v1/versions/3"
 
-func TestMessageAddRepinsToTheNewDefaultVersion(t *testing.T) {
-	root := workspace(t, true)
-	var stderr bytes.Buffer
-	if err := addMessage(context.Background(), &stderr, "io.example.orders.created", "OrderCreated", root, fakeRegistry(t, nil), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	stderr.Reset()
-	if err := addMessage(context.Background(), &stderr, "io.example.orders.created", "", root, fakeReader{doc: ordersExportV3}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	lock, _ := contracts.Load(filepath.Join(root, "Contracts"))
-	e, _ := lock.Entry("io.example.orders.created")
-	if e.SchemaVersion != pinV3 || e.Contract != "OrderCreated" {
-		t.Fatalf("lock entry = %+v, want version 3 with the contract kept", e)
-	}
-	doc, _ := os.ReadFile(filepath.Join(root, "Contracts", filepath.FromSlash(e.File)))
-	if !strings.Contains(string(doc), `"total"`) {
-		t.Errorf("vendored %q, want version 3", doc)
-	}
-	for _, want := range []string{"re-pinned io.example.orders.created @ " + pinV3 + " (was " + pinV2 + ")", "intropy sys update"} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("stderr missing %q:\n%s", want, stderr.String())
-		}
-	}
-}
-
-func TestMessageAddRefusesToRenameAPinsContract(t *testing.T) {
-	root := workspace(t, true)
-	if _, err := add(t, root, "io.example.orders.created", fakeRegistry(t, nil)); err != nil {
-		t.Fatal(err)
-	}
-	fetches := 0
-	var stderr bytes.Buffer
-	err := addMessage(context.Background(), &stderr, "io.example.orders.created", "OrderCreated", root, fakeRegistry(t, &fetches), time.Now())
-	if err == nil || !strings.Contains(err.Error(), "conflicts with the pin's contract IoExampleOrdersCreated") || fetches != 0 {
-		t.Errorf("err=%v fetches=%d, want a refusal before reading the registry", err, fetches)
-	}
-}
-
-func TestMessageAddNamesTheContract(t *testing.T) {
-	fetches := 0
-	root := workspace(t, true)
-	var stderr bytes.Buffer
-	if err := addMessage(context.Background(), &stderr, "io.example.orders.created", "OrderCreated", root, fakeRegistry(t, &fetches), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	lock, _ := contracts.Load(filepath.Join(root, "Contracts"))
-	if e, _ := lock.Entry("io.example.orders.created"); e.Contract != "OrderCreated" {
-		t.Errorf("contract = %q, want OrderCreated", e.Contract)
-	}
-}
-
-func TestMessageAddBeforeTheContractsProjectExists(t *testing.T) {
-	fetches := 0
-	root := t.TempDir()
-	if _, err := add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches)); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "Contracts")
-	if !contracts.PinsOnly(dir) {
-		t.Fatal("want the pins in Contracts/ and nothing else")
-	}
-	if got := contractsProject(root); got != dir {
-		t.Errorf("contractsProject = %q, want the pins folder", got)
-	}
-}
-
-func TestMessageAddNamesTheNearestMessages(t *testing.T) {
-	fetches := 0
-	_, err := add(t, workspace(t, true), "io.example.orders.creatd", fakeRegistry(t, &fetches))
-	if err == nil || !strings.Contains(err.Error(), "not found in https://registry.example") || !strings.Contains(err.Error(), "closest: io.example.orders.created") {
-		t.Errorf("err = %v", err)
-	}
-}
-
-func TestMessageAddReadsAContentFolder(t *testing.T) {
-	content := ordersContent(t)
-	reader, err := registryReader(content, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := add(t, workspace(t, true), "io.example.orders.created", reader); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestMessageAddReportsAnUnreadableSource(t *testing.T) {
-	broken := fakeReader{err: errors.New("connection refused")}
-	if _, err := add(t, workspace(t, true), "io.example.orders.created", broken); err == nil || !strings.Contains(err.Error(), "connection refused") {
-		t.Errorf("err = %v", err)
-	}
-}
-
 func TestIntCreateResolvesAPinnedMessageLocally(t *testing.T) {
-	fetches := 0
 	root := workspace(t, true)
-	if _, err := add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches)); err != nil {
-		t.Fatal(err)
-	}
+	pinIn(t, root)
 	o, stderr, err := resolveIn(t, root, "io.example.orders.created", template.MessageDirectionSubscribe)
 	if err != nil || o.pinned == nil {
 		t.Fatalf("origin=%+v err=%v", o, err)
@@ -257,38 +325,94 @@ func TestIntCreateResolvesAPinnedMessageLocally(t *testing.T) {
 	}
 }
 
-func TestIntCreateAsksForTheTopicOfAnotherSystemsMessage(t *testing.T) {
-	fetches := 0
-	root := workspace(t, true)
-	if _, err := add(t, root, "io.example.orders.created", fakeRegistry(t, &fetches)); err != nil {
-		t.Fatal(err)
+func TestDefaultTopicOfARegistryMessageIsItsGroup(t *testing.T) {
+	topicIn := func(root, direction string) string {
+		t.Helper()
+		r, _ := resolverFor(root, fakeReader{doc: ordersExport})
+		o, err := r.resolve(context.Background(), messageRef{name: orders}, direction, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.defaultTopic(o)
 	}
-	o, _, err := resolveIn(t, root, "io.example.orders.created", template.MessageDirectionSubscribe)
+	pinned := workspace(t, true)
+	pinIn(t, pinned)
+	for _, direction := range []string{template.MessageDirectionPublish, template.MessageDirectionSubscribe} {
+		if got := topicIn(workspace(t, true), direction); got != "io.example.orders" {
+			t.Errorf("%s, new pin: topic = %q, want the message group", direction, got)
+		}
+		if got := topicIn(pinned, direction); got != "io.example.orders" {
+			t.Errorf("%s, held pin: topic = %q, want the message group", direction, got)
+		}
+	}
+
+	// A publisher in the system settles the topic, whatever the group is.
+	for channel, want := range map[string]string{"orders": "orders", "": orders} {
+		root := workspace(t, true)
+		pinIn(t, root)
+		values := map[string]any{"appId": "x", "publishes": "io.example.orders.first", "alsoPublishes": []any{orders}}
+		if channel == "" {
+			values = map[string]any{"appId": "x", "publishes": orders}
+		} else {
+			values["channel"] = channel
+		}
+		if err := template.WriteScaffold(filepath.Join(root, "intake"), template.Scaffold{
+			SchemaVersion: template.ScaffoldSchemaVersion, Template: "extractor", BlockKind: template.BlockKindExtractor, Values: values,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := topicIn(root, template.MessageDirectionSubscribe); got != want {
+			t.Errorf("publisher on channel %q: topic = %q, want %q", channel, got, want)
+		}
+	}
+}
+
+func TestPrivateMessagesKeepTheTemplatesTopic(t *testing.T) {
+	root := workspace(t, true, "orders")
+	r, _ := resolverFor(root, fakeReader{err: errors.New("the registry was read")})
+	o, err := r.resolve(context.Background(), messageRef{name: "orders"}, template.MessageDirectionSubscribe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := o.requireChannel(map[string]any{}); err == nil || !strings.Contains(err.Error(), "--set channel=<topic>") {
-		t.Errorf("err = %v, want the topic asked for", err)
+	if got := r.defaultTopic(o); got != "" {
+		t.Errorf("topic = %q, want none", got)
 	}
-	if err := o.requireChannel(map[string]any{"channel": "order-events"}); err != nil {
-		t.Errorf("named topic: %v", err)
-	}
+}
 
-	// A workspace publisher knows the topic; a publication names its own.
-	withPublisher := workspace(t, true, "io.example.orders.created")
-	if _, err := add(t, withPublisher, "io.example.orders.created", fakeRegistry(t, &fetches)); err != nil {
-		t.Fatal(err)
+func TestReportTopic(t *testing.T) {
+	pin := &contracts.Entry{Group: "io.example.orders"}
+	for name, tc := range map[string]struct {
+		origin messageOrigin
+		topic  string
+		want   string
+	}{
+		"subscriber of another system":    {messageOrigin{message: orders, direction: template.MessageDirectionSubscribe, pinned: pin}, "io.example.orders", "listening on topic io.example.orders"},
+		"subscriber beside its publisher": {messageOrigin{message: orders, direction: template.MessageDirectionSubscribe, pinned: pin, published: true}, "orders", ""},
+		"publisher on the default":        {messageOrigin{message: orders, direction: template.MessageDirectionPublish, pinned: pin}, "io.example.orders", ""},
+		"publisher on another topic":      {messageOrigin{message: orders, direction: template.MessageDirectionPublish, pinned: pin}, "orders", "--set topic=orders"},
+		"private message":                 {messageOrigin{message: "orders", direction: template.MessageDirectionPublish}, "other", ""},
+		"template without a channel":      {messageOrigin{message: orders, direction: template.MessageDirectionSubscribe, pinned: pin}, "", ""},
+	} {
+		var stderr bytes.Buffer
+		reportTopic(&stderr, []*messageOrigin{&tc.origin}, tc.topic)
+		if got := stderr.String(); (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: stderr = %q, want %q", name, got, tc.want)
+		}
 	}
-	sibling, _, _ := resolveIn(t, withPublisher, "io.example.orders.created", template.MessageDirectionSubscribe)
-	if sibling.pinned == nil {
-		t.Fatal("want the pinned origin")
+}
+
+func TestIntCreateRefusesTheDerivedChannel(t *testing.T) {
+	derives := &template.Template{}
+	derives.Spec.Values = map[string]string{"channel": "{{ .topic }}"}
+	set := map[string]any{"channel": "orders"}
+	if err := refuseChannel(set)(derives); !isUsageError(err) || !strings.Contains(err.Error(), "--set topic=<topic>") {
+		t.Errorf("err = %v, want a usage error naming topic", err)
 	}
-	if err := sibling.requireChannel(map[string]any{}); err != nil {
-		t.Errorf("workspace publisher: %v", err)
+	if err := refuseChannel(map[string]any{"topic": "orders"})(derives); err != nil {
+		t.Errorf("topic: %v", err)
 	}
-	pub, _, _ := resolveIn(t, root, "io.example.orders.created", template.MessageDirectionPublish)
-	if err := pub.requireChannel(map[string]any{}); err != nil {
-		t.Errorf("publication: %v", err)
+	if err := refuseChannel(set)(&template.Template{}); err != nil {
+		t.Errorf("a template that takes channel as a parameter: %v", err)
 	}
 }
 
@@ -299,32 +423,7 @@ func TestIntCreateFallsBackToTheWorkspace(t *testing.T) {
 	}
 }
 
-func TestIntCreateDeclaresANewInternalPublication(t *testing.T) {
-	o, _, err := resolveIn(t, workspace(t, true), "invoices", template.MessageDirectionPublish)
-	if err != nil || o.pinned != nil {
-		t.Fatalf("origin=%+v err=%v", o, err)
-	}
-}
-
-func TestIntCreateFailsForASubscriptionFoundNowhere(t *testing.T) {
-	for name, withContracts := range map[string]bool{"with a contracts project": true, "without one": false} {
-		_, _, err := resolveIn(t, workspace(t, withContracts), "io.example.orders.created", template.MessageDirectionSubscribe)
-		if err == nil {
-			t.Fatalf("%s: want an error", name)
-		}
-		var usage *usageError
-		if !errors.As(err, &usage) {
-			t.Errorf("%s: err %T, want a usage error", name, err)
-		}
-		for _, want := range []string{"message io.example.orders.created not found", "no component publishes it", "use 'intropy message add io.example.orders.created'"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: error %q lacks %q", name, err, want)
-			}
-		}
-	}
-}
-
-func TestMessageAddRefusesAFolderThatIsNotASystem(t *testing.T) {
+func TestCheckSystemFolder(t *testing.T) {
 	system := workspace(t, true, "io.example.orders.created")
 	if err := checkSystemFolder(system); err != nil {
 		t.Errorf("system folder: %v", err)

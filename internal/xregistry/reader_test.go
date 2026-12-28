@@ -55,7 +55,7 @@ func TestReadersResolveTheSameContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := ResolveContract(doc, "io.example.product.export", now)
+		c, err := ResolveContract(doc, "io.example.product.export", "", now)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

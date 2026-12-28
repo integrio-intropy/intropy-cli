@@ -142,7 +142,7 @@ func TestCheckFailsOnDrift(t *testing.T) {
 		"missing lock": {
 			recorded: shippedV2, declared: shippedV2,
 			line: "host declares " + shipped + " @ " + shippedV2 + ", which contracts.lock.json does not pin",
-			hint: "intropy message add", notHint: update,
+			hint: "intropy sys update --message <message>", notHint: byHand,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

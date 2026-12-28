@@ -70,6 +70,11 @@ type CreateOptions struct {
 	// component.
 	RenderValues map[string]any
 
+	// Defaults replace the template's own defaults for the parameters it
+	// declares, and yield to values files and --set. One it does not declare
+	// is dropped: the template has no use for it.
+	Defaults map[string]any
+
 	// FixedValues are values the workspace fixes (ResolveOptions.Fixed):
 	// rendered and recorded, and applied after the template's derived
 	// values so its expressions cannot replace them.
@@ -292,6 +297,7 @@ func prepareCreateTemplate(_ context.Context, templateRoot string, opts CreateOp
 
 	prompter := selectPrompter(&opts)
 	values, err := ResolveWith(tmpl, ResolveOptions{
+		Base:     declaredOnly(tmpl, opts.Defaults),
 		Facts:    opts.Facts,
 		Files:    opts.Files,
 		Stdin:    opts.Stdin,
@@ -305,6 +311,18 @@ func prepareCreateTemplate(_ context.Context, templateRoot string, opts CreateOp
 		return nil, nil, err
 	}
 	return tmpl, values, nil
+}
+
+// declaredOnly is values without the ones tmpl declares no parameter for.
+func declaredOnly(tmpl *Template, values map[string]any) map[string]any {
+	declared := indexFields(tmpl.Fields())
+	out := make(map[string]any, len(values))
+	for k, v := range values {
+		if _, ok := declared[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // renderCreateOutput renders an extracted skeleton into outputDir, honoring

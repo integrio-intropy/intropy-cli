@@ -46,6 +46,19 @@ type UpdateOptions struct {
 	Repo     string
 	Version  string
 	Source   template.SourceOptions
+
+	// Pins, when set, are pins to move with the update. The host is worked
+	// out against them first, and they are written only once it can follow,
+	// so the lock is never left ahead of a host that cannot be updated.
+	Pins *contracts.Change
+}
+
+// writePins writes the pins the update moves, if any.
+func (o *UpdateOptions) writePins() error {
+	if o.Pins == nil || o.DryRun {
+		return nil
+	}
+	return o.Pins.Write()
 }
 
 // UpdateResult is the machine-readable summary --output json writes.
@@ -110,6 +123,9 @@ func Update(ctx context.Context, opts UpdateOptions) error {
 		return err
 	}
 	if len(plan.orphans) == 0 && len(plan.refreshed) == 0 && len(plan.repinned) == 0 {
+		if err := opts.writePins(); err != nil {
+			return err
+		}
 		fmt.Fprintln(opts.Stderr, ErrNoOrphans.Error())
 		// The record is current, but a hand-edited host can still declare
 		// pins the lock does not hold: only its graph says which.
@@ -193,16 +209,31 @@ func Update(ctx context.Context, opts UpdateOptions) error {
 		}
 	}
 
-	outcomes, err := template.RenderUpdate(prep.SkeletonRoot, plan.hostDir, prep.Values, prep.Manifest.Spec.Files, template.RenderUpdateOptions{
-		Force:    opts.Force,
-		DryRun:   opts.DryRun,
-		Baseline: baseline,
-	})
+	render := func(dryRun bool) ([]template.FileOutcome, error) {
+		outcomes, err := template.RenderUpdate(prep.SkeletonRoot, plan.hostDir, prep.Values, prep.Manifest.Spec.Files, template.RenderUpdateOptions{
+			Force:    opts.Force,
+			DryRun:   dryRun,
+			Baseline: baseline,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if conflicts := conflictPaths(outcomes); len(conflicts) > 0 {
+			return nil, fmt.Errorf("declaration files differ from what the update would render: %s\nreconcile them by hand, or re-run with --force to overwrite", strings.Join(conflicts, ", "))
+		}
+		return outcomes, nil
+	}
+	if opts.Pins != nil && !opts.DryRun {
+		if _, err := render(true); err != nil {
+			return err
+		}
+		if err := opts.writePins(); err != nil {
+			return err
+		}
+	}
+	outcomes, err := render(opts.DryRun)
 	if err != nil {
 		return err
-	}
-	if conflicts := conflictPaths(outcomes); len(conflicts) > 0 {
-		return fmt.Errorf("declaration files differ from what the update would render: %s\nreconcile them by hand, or re-run with --force to overwrite", strings.Join(conflicts, ", "))
 	}
 
 	// The record goes last: a rerun after a partial failure must recompute
@@ -299,7 +330,11 @@ func planUpdate(opts UpdateOptions) (*updatePlan, error) {
 	warnf := func(format string, args ...any) {
 		fmt.Fprintf(opts.Stderr, "warning: "+format+"\n", args...)
 	}
-	model, err := assembleCandidates(entries, warnf)
+	var pins *contracts.Lock
+	if opts.Pins != nil {
+		pins = opts.Pins.Lock()
+	}
+	model, err := assembleCandidates(entries, pins, warnf)
 	if err != nil {
 		return nil, err
 	}
@@ -434,8 +469,8 @@ func storedPubsub(values map[string]any) string {
 // assembleCandidates is Assemble without the zero-component refusal: an
 // update against a workspace whose only scaffolds are already declared is
 // a no-op, not an error.
-func assembleCandidates(entries []template.ScaffoldEntry, warnf func(format string, args ...any)) (*Model, error) {
-	model, err := Assemble(entries, warnf)
+func assembleCandidates(entries []template.ScaffoldEntry, pins *contracts.Lock, warnf func(format string, args ...any)) (*Model, error) {
+	model, err := assemble(entries, pins, warnf)
 	if errors.Is(err, ErrNoComponents) {
 		return &Model{}, nil
 	}

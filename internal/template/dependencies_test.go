@@ -468,9 +468,8 @@ func TestCreateRenderValuesAreRenderedNotRecorded(t *testing.T) {
 	}
 }
 
-// A contracts folder holding only the system's registry pins is where
-// `message add` leaves them before the project exists: the dependency
-// renders around it and keeps the pins.
+// A contracts folder may hold only the system's registry pins: the dependency
+// renders around them and keeps them.
 func TestCreateRendersAContractsDependencyAroundPins(t *testing.T) {
 	lib := newDepLibrary(t, "v1", nil)
 	root := t.TempDir()

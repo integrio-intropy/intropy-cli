@@ -141,8 +141,8 @@ func renderDependency(dep DependencySpec, name, depDir string, sets map[string]a
 	// project that other components already reference is destructive at a
 	// distance. Regenerating one is an explicit `int create <template> --force`.
 	// The one non-empty folder a dependency renders into is a contracts
-	// project that holds only the system's registry pins: `message add`
-	// writes them before the project exists, and no skeleton produces them.
+	// project that holds only the system's registry pins, which no skeleton
+	// produces.
 	pinsOnly := contracts.PinsOnly(depDir)
 	if err := renderCreateOutput(filepath.Join(depRoot, templateSkeletonDir), depTmpl, dep.Template, depDir, pinsOnly, values); err != nil {
 		return nil, fmt.Errorf("dependency %s: %w", dep.Template, err)

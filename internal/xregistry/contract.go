@@ -39,11 +39,12 @@ type Contract struct {
 	Warnings []string
 }
 
-// ResolveContract pins message to its schema's default version. A message
-// the registry does not list is a *MessageNotFoundError; a retired message
+// ResolveContract pins message to version of its schema, or to the schema's
+// default version when version is empty. A message the registry does not list
+// is a *MessageNotFoundError; a version the schema does not have, a retired message
 // or schema version, a message with no schema, and a document that cannot
 // be made self-contained are failures naming what to fix.
-func ResolveContract(doc *Export, message string, now time.Time) (*Contract, error) {
+func ResolveContract(doc *Export, message, version string, now time.Time) (*Contract, error) {
 	msg, group, err := findMessage(doc, message)
 	if err != nil {
 		return nil, err
@@ -59,7 +60,7 @@ func ResolveContract(doc *Export, message string, now time.Time) (*Contract, err
 	if !ok {
 		return nil, &SchemaNotFoundError{XID: def.DataSchemaXID}
 	}
-	v, err := DefaultSchemaVersion(doc, def.DataSchemaXID)
+	v, err := schemaVersion(doc, message, def.DataSchemaXID, version)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +85,22 @@ func ResolveContract(doc *Export, message string, now time.Time) (*Contract, err
 		return nil, err
 	}
 	return c, nil
+}
+
+// schemaVersion is the version of the schema at xid a pin names, the default
+// one when it names none.
+func schemaVersion(doc *Export, message, xid, version string) (*Version, error) {
+	if version == "" {
+		return DefaultSchemaVersion(doc, xid)
+	}
+	var known []string
+	for _, v := range SchemaVersions(doc, xid) {
+		if v.VersionID == version {
+			return &v, nil
+		}
+		known = append(known, v.VersionID)
+	}
+	return nil, fmt.Errorf("message %q has no schema version %s\nversions: %s", message, version, strings.Join(known, ", "))
 }
 
 // versionFormat is the version's format, else its schema's, else JSON

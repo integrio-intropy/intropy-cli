@@ -25,7 +25,7 @@ func fixtureExport(t *testing.T) *Export {
 var now = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 
 func TestResolveContractPinsTheDefaultVersionAndBundlesItsReferences(t *testing.T) {
-	c, err := ResolveContract(fixtureExport(t), "io.example.product.export", now)
+	c, err := ResolveContract(fixtureExport(t), "io.example.product.export", "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestResolveContractPinsTheDefaultVersionAndBundlesItsReferences(t *testing.
 }
 
 func TestResolveContractKeepsASelfContainedDocument(t *testing.T) {
-	c, err := ResolveContract(fixtureExport(t), "io.example.product.updated", now)
+	c, err := ResolveContract(fixtureExport(t), "io.example.product.updated", "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestResolveContractKeepsASelfContainedDocument(t *testing.T) {
 }
 
 func TestResolveContractVendorsAnXSDAsServed(t *testing.T) {
-	c, err := ResolveContract(fixtureExport(t), "io.example.edi.order.received", now)
+	c, err := ResolveContract(fixtureExport(t), "io.example.edi.order.received", "", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +80,12 @@ func TestResolveContractFailures(t *testing.T) {
 		"io.example.edi.order.amended":     "imports other schema documents",
 	}
 	for message, want := range cases {
-		_, err := ResolveContract(doc, message, now)
+		_, err := ResolveContract(doc, message, "", now)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", message, err, want)
 		}
 	}
-	_, err := ResolveContract(doc, "io.example.product.missing", now)
+	_, err := ResolveContract(doc, "io.example.product.missing", "", now)
 	var notFound *MessageNotFoundError
 	if !errors.As(err, &notFound) {
 		t.Errorf("unlisted message: err = %v, want *MessageNotFoundError", err)

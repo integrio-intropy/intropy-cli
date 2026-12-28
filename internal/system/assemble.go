@@ -21,6 +21,12 @@ var ErrNoComponents = errors.New("no assemblable integration scaffolds found")
 // Name/ProjectName/SystemClass are left empty — the caller fills them
 // around the template render.
 func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args ...any)) (*Model, error) {
+	return assemble(entries, nil, warnf)
+}
+
+// assemble is Assemble with the system's pins as they are about to be, or
+// nil to read them from its contracts project.
+func assemble(entries []template.ScaffoldEntry, pins *contracts.Lock, warnf func(format string, args ...any)) (*Model, error) {
 	var (
 		components []Component
 		shared     []SharedLibrary
@@ -90,9 +96,11 @@ func Assemble(entries []template.ScaffoldEntry, warnf func(format string, args .
 		components = append(components, c)
 	}
 
-	pins, err := systemPins(shared)
-	if err != nil {
-		return nil, err
+	if pins == nil {
+		var err error
+		if pins, err = systemPins(shared); err != nil {
+			return nil, err
+		}
 	}
 	typePinnedMessages(components, pins)
 	if err := resolveSubscriptionChannels(components, pins); err != nil {
@@ -238,9 +246,9 @@ func resolveSubscriptionChannels(components []Component, pins *contracts.Lock) e
 					return fmt.Errorf("message %q is subscribed by %s but no component in this workspace publishes it and the system pins no registry message by that name\ndeclare it with values.publishes in the producing record, or scaffold the subscriber with --subscribes against a registry that lists it", route.Message, c.Path)
 				}
 				if c.Topic == nil {
-					// Another system's topic is not derivable: the registry
-					// records no channels, and its publisher may share one
-					// topic between messages. The record must name it.
+					// The registry records no channels, so the topic is what
+					// was settled when the subscriber was created. The record
+					// must name it.
 					if c.channel == "" {
 						return fmt.Errorf("message %q is subscribed by %s and published by another system, but the record names no topic\nset values.%s to the topic its publisher uses", route.Message, c.Path, template.KeyChannel)
 					}

@@ -733,3 +733,28 @@ func TestCreateRecordsFurtherPublishedMessages(t *testing.T) {
 		t.Errorf("err = %v, want the repeated message refused", err)
 	}
 }
+
+func TestDeclaredOnlyDropsWhatTheTemplateDoesNotTake(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "template.yaml")
+	if err := os.WriteFile(path, []byte(depComponentYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := LoadTemplate(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Under --set and values files, over the template's own default.
+	defaults := declaredOnly(tmpl, map[string]any{"org": "Fluxia", "topic": "orders"})
+	for want, sets := range map[string]map[string]any{
+		"Fluxia": {"name": "x"},
+		"Other":  {"name": "x", "org": "Other"},
+	} {
+		values, err := ResolveWith(tmpl, ResolveOptions{Base: defaults, Sets: sets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := values["topic"]; ok || values["org"] != want {
+			t.Errorf("sets %v: values = %v, want org %s and no topic", sets, values, want)
+		}
+	}
+}

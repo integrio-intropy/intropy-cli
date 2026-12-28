@@ -12,14 +12,13 @@ import (
 )
 
 // messageCmd groups the message surface: authoring in a working tree of the
-// registry's content, discovery over the registry and the workspace's
-// scaffold records, and `message add`, which pins a registry message in a
-// system.
+// registry's content, and discovery over the registry and the workspace's
+// scaffold records. Pins belong to the system: `int create` and `sys update`.
 var messageCmd = &cobra.Command{
 	Use:   "message",
-	Short: "Define, discover and pin messages",
-	Long: "Define, discover and pin messages. 'message create', 'version' and 'deprecate' write to a working tree of the registry's content (--registry-path or registryPath) and 'message check' verifies it; none of them commits or publishes. " +
-		"'message list' and 'message show' read the registry and the messages the workspace's scaffold records declare; 'message add' pins a registry message in a system. " +
+	Short: "Define and discover messages",
+	Long: "Define and discover messages. 'message create', 'version' and 'deprecate' write to a working tree of the registry's content (--registry-path or registryPath) and 'message check' verifies it; none of them commits or publishes. " +
+		"'message list' and 'message show' read the registry and the messages the workspace's scaffold records declare. A system pins a message when a component uses it ('int create'), and moves the pin with 'sys update --message'. " +
 		"The registry at --registry-url or registryUrl is what is read, and what applies its rules to a change; it stores none of what the authoring commands send.",
 }
 

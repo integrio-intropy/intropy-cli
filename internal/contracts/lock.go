@@ -121,8 +121,8 @@ func documentExt(format string) string {
 }
 
 // PinsOnly reports whether dir holds nothing but pins: the lock file and
-// the vendored documents `message add` writes before the system's
-// contracts project is scaffolded. The project's template may render
+// the vendored documents, with no contracts project scaffolded around
+// them. The project's template may render
 // around such a folder, since it produces neither.
 func PinsOnly(dir string) bool {
 	entries, err := os.ReadDir(dir)
